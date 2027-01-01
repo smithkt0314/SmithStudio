@@ -1,8 +1,10 @@
 ﻿using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
+using ACLLibs;
 
 namespace AnimeStudio
 {
@@ -1058,6 +1060,12 @@ namespace AnimeStudio
                 else
                 {
                     var m_Clip = animationClip.m_MuscleClip.m_Clip;
+                    // YiRen animation clips keep the muscle clip as a rest-pose
+                    // reference. Their real curves are stored in the ACL
+                    // compressed_tracks blob together with one path hash per
+                    // track. Decode that instead of the empty serialized curves.
+                    if (TryConvertCompressedAnimationTracks(animationClip, iAnim))
+                        continue;
                     var m_ClipBindingConstant = animationClip.m_ClipBindingConstant ?? m_Clip.ConvertValueArrayToGenericBinding();
                     var m_ACLClip = m_Clip.m_ACLClip;
                     var aclCount = m_ACLClip.CurveCount;
@@ -1157,6 +1165,58 @@ namespace AnimeStudio
                     }
                 }
             }
+        }
+
+        private bool TryConvertCompressedAnimationTracks(AnimationClip animationClip, ImportedKeyframedAnimation iAnim)
+        {
+            if (options.game.Type != GameType.YiRenZhiXia
+                || !animationClip.m_AclCompressionEnabled
+                || animationClip.m_CompressTracks == null || animationClip.m_CompressTracks.Length == 0
+                || animationClip.m_CompressSkeletonPathHash == null || animationClip.m_CompressSkeletonPathHash.Length == 0)
+                return false;
+
+            float[] values;
+            float[] times;
+            try
+            {
+                DBACL.DecompressTracksV2(animationClip.m_CompressTracks, null, null, null, out values, out times);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+            {
+                return false;
+            }
+
+            var trackCount = animationClip.m_CompressSkeletonPathHash.Length;
+            var stride = trackCount * 10;
+            if (values.Length == 0 || times.Length == 0 || (long)values.Length != (long)times.Length * stride)
+                return false;
+
+            var paths = new string[trackCount];
+            for (int trackIndex = 0; trackIndex < trackCount; trackIndex++)
+            {
+                var hash = animationClip.m_CompressSkeletonPathHash[trackIndex];
+                paths[trackIndex] = FixBonePath(GetPathFromHash(hash)) ?? "unknown " + hash;
+            }
+
+            // ZZZV2 writes one qvvf frame per sample: 10 floats per track in
+            // track order (rotation xyzw, translation xyz, scale xyz).
+            for (int frameIndex = 0; frameIndex < times.Length; frameIndex++)
+            {
+                var time = times[frameIndex];
+                var frameOffset = frameIndex * stride;
+                for (int trackIndex = 0; trackIndex < trackCount; trackIndex++)
+                {
+                    var track = iAnim.FindTrack(paths[trackIndex]);
+                    var offset = frameOffset + trackIndex * 10;
+                    track.Rotations.Add(new ImportedKeyframe<Quaternion>(time, new Quaternion(
+                        values[offset], -values[offset + 1], -values[offset + 2], values[offset + 3])));
+                    track.Translations.Add(new ImportedKeyframe<Vector3>(time, new Vector3(
+                        -values[offset + 4], values[offset + 5], values[offset + 6])));
+                    track.Scalings.Add(new ImportedKeyframe<Vector3>(time, new Vector3(
+                        values[offset + 7], values[offset + 8], values[offset + 9])));
+                }
+            }
+            return true;
         }
 
         private void ReadCurveData(ImportedKeyframedAnimation iAnim, GenericBinding binding, float time, float[] data, int offset, ref int curveIndex)

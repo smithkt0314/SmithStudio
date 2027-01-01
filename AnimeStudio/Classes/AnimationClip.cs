@@ -2143,6 +2143,11 @@ namespace AnimeStudio
         public uint m_MuscleClipSize;
         public ClipMuscleConstant m_MuscleClip;
         public AnimationClipBindingConstant m_ClipBindingConstant;
+        public bool m_HasGenericRootMotion;
+        public int m_RetargetTBoneListCount;
+        public bool m_AclCompressionEnabled;
+        public byte[] m_CompressTracks = Array.Empty<byte>();
+        public uint[] m_CompressSkeletonPathHash = Array.Empty<uint>();
         public AnimClipAclCompressedBuffer m_AclCompressedBuffer;
         public List<AnimationEvent> m_Events;
         public StreamingInfo m_StreamData;
@@ -2297,6 +2302,37 @@ namespace AnimeStudio
             if (version[0] > 4 || (version[0] == 4 && version[1] >= 3)) //4.3 and up
             {
                 m_ClipBindingConstant = new AnimationClipBindingConstant(reader);
+            }
+            if (reader.Game.Type == GameType.YiRenZhiXia)
+            {
+                // This fork stores ACL-compressed tracks after the binding table and
+                // before the standard root-motion flags. The muscles above stay as a
+                // reference/rest pose; the animated curves live in m_CompressTracks.
+                if (reader.serializedType?.HasField("m_HasGenericRootMotion") == true)
+                {
+                    m_HasGenericRootMotion = reader.ReadBoolean();
+                    reader.AlignStream();
+                }
+                if (reader.serializedType?.HasField("m_RetargetTBoneList") == true)
+                {
+                    m_RetargetTBoneListCount = reader.ReadInt32();
+                    reader.ReadBytes(checked(m_RetargetTBoneListCount * 92));
+                }
+                if (reader.serializedType?.HasField("m_aclCompressionEnabled") == true)
+                {
+                    m_AclCompressionEnabled = reader.ReadBoolean();
+                    reader.AlignStream();
+                }
+                if (reader.serializedType?.HasField("m_CompressTracks") == true)
+                {
+                    m_CompressTracks = reader.ReadUInt8Array();
+                    reader.AlignStream();
+                }
+                if (reader.serializedType?.HasField("m_CompressSkeletonPathHash") == true)
+                {
+                    m_CompressSkeletonPathHash = reader.ReadUInt32Array();
+                    reader.AlignStream();
+                }
             }
             if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
             {
