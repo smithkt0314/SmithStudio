@@ -26,6 +26,7 @@ namespace AnimeStudio
         private readonly PreviewTextureCache previewTextures = new();
         private readonly OriginalPreviewShaderCache previewShaders = new();
         private readonly Dictionary<Material, ImportedMaterial> previewMaterials = new();
+        private readonly Dictionary<(SerializedFile, string), Material> placeholderMaterials = new();
 
         public AnimationSkeleton CreatePreviewSkeleton(string modelName)
         {
@@ -405,6 +406,7 @@ namespace AnimeStudio
                         mat = m_Material;
                     }
                 }
+                if (mat != null) mat = ResolvePlaceholderMaterial(mat, meshR, mesh);
                 ImportedMaterial iMat = ConvertMaterial(mat);
                 iSubmesh.Material = iMat.Name;
                 iSubmesh.BaseVertex = (int)mesh.m_SubMeshes[i].firstVertex;
@@ -719,6 +721,48 @@ namespace AnimeStudio
             }
 
             return m_GameObject.m_Name;
+        }
+
+        private static string NormalizeMaterialToken(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            var builder = new System.Text.StringBuilder(value.Length);
+            foreach (var c in value) if (char.IsLetterOrDigit(c)) builder.Append(char.ToLowerInvariant(c));
+            return builder.ToString();
+        }
+
+        private Material ResolvePlaceholderMaterial(Material placeholder, Renderer renderer, Mesh mesh)
+        {
+            if (placeholder?.m_Name == null
+                || !placeholder.m_Name.StartsWith("character_", StringComparison.OrdinalIgnoreCase)
+                || !placeholder.m_Name.EndsWith("General_mat", StringComparison.OrdinalIgnoreCase)) return placeholder;
+            var file = renderer?.assetsFile ?? placeholder.assetsFile;
+            var meshName = mesh?.m_Name;
+            if (file == null || string.IsNullOrEmpty(meshName)) return placeholder;
+            int cut = meshName.LastIndexOf('_');
+            if (cut < 0 || cut + 1 >= meshName.Length) return placeholder;
+            var part = meshName[(cut + 1)..];
+            var key = (file, part.ToLowerInvariant());
+            if (placeholderMaterials.TryGetValue(key, out var cached)) return cached ?? placeholder;
+            var modelPrefix = NormalizeMaterialToken(RootFrame?.Name?.Split('#')[0]);
+            Material best = null;
+            foreach (var info in file.m_Objects)
+            {
+                if (info.classID != (int)ClassIDType.Material) continue;
+                if (!file.TryGetObject(info.m_PathID, out var obj) || obj is not Material candidate) continue;
+                if (ReferenceEquals(candidate, placeholder) || string.IsNullOrEmpty(candidate.m_Name)
+                    || candidate.m_Name.StartsWith("character_", StringComparison.OrdinalIgnoreCase)) continue;
+                var tokens = candidate.m_Name.Split(new[] { '#', '_', '.', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (!tokens.Any(t => t.Equals(part, StringComparison.OrdinalIgnoreCase))) continue;
+                var candidatePrefix = NormalizeMaterialToken(candidate.m_Name.Split('#')[0]);
+                if (best == null || (modelPrefix.Length > 0 && candidatePrefix == modelPrefix))
+                {
+                    best = candidate;
+                    if (modelPrefix.Length > 0 && candidatePrefix == modelPrefix) break;
+                }
+            }
+            placeholderMaterials[key] = best;
+            return best ?? placeholder;
         }
 
         private ImportedMaterial ConvertMaterial(Material mat)

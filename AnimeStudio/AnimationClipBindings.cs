@@ -158,7 +158,7 @@ namespace AnimeStudio
         public bool Matches(AnimationClipBindings bindings, string clipName, string container = "", bool linked = false)
         {
             if (!MayOwnClip(clipName, container, linked)) return false;
-            if (!linked && IsOtherActor(container)) return false;
+            if (!linked && IsForeignClip(clipName, container)) return false;
             int bindingCount = bindings.Hashes.Length + bindings.Paths.Length + (bindings.Morphs?.Length ?? 0);
             if (!bindings.Readable || bindingCount == 0 || anchor == null) return false;
             var specific = false;
@@ -228,14 +228,16 @@ namespace AnimeStudio
 
         public static int MaxMissingBindings(int total) => total >= 10 ? Math.Max(1, total / 4) : 0;
 
-        private bool IsOtherActor(string container)
+        private bool IsForeignClip(string clipName, string container)
         {
             if (!matchActorIdentity || modelActorIds.Length == 0 || string.IsNullOrEmpty(container)) return false;
             var match = Regex.Match(container, @"(?:^|[/\\])(?:actor|actors)[/\\](\d+)(?:_([A-Za-z0-9][A-Za-z0-9_]*))?(?=[_./\\]|$)",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (!match.Success) return false;
+            if (!match.Success)
+                return !(HasNameIdentity(clipName) || clipName.EndsWith(modelName, StringComparison.OrdinalIgnoreCase));
             var actorId = match.Groups[1].Value;
-            if (actorId.Trim('0').Length == 0) return false;
+            if (actorId.Trim('0').Length == 0)
+                return !modelActorIds.Contains(actorId, StringComparer.Ordinal);
             if (!modelActorIds.Contains(actorId, StringComparer.Ordinal)) return true;
             // Facial pose clips are authored for the dedicated facial rig. The body
             // skeleton also carries the same face joints, so without this check the

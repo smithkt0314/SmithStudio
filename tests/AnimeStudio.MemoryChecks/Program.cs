@@ -597,8 +597,11 @@ Check(!actorSkeleton.Matches(allBones, "upperLipA_L_tx", "assets/resources/facia
 var facialSkeleton = new AnimationSkeleton(partialRoot, "Hero_1234_low_facial_rig", allowMissingBindings: true, matchActorIdentity: true);
 Check(facialSkeleton.Matches(allBones, "upperLipA_L_tx", "assets/resources/facialanimation/actor/1234.asset"), "Facial rigs accept their actor's facial animation clips");
 Check(!facialSkeleton.Matches(allBones, "upperLipA_L_tx", "assets/resources/facialanimation/actor/5678.asset"), "Facial rigs reject other actors' facial animation clips");
-Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/0000_shared/animations/idle.anim"), "Shared actor clips fall back to structural matching");
-Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/common/animations/idle.anim"), "Unidentified clips fall back to structural matching");
+Check(!actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/0000_shared/animations/idle.anim"), "Shared 0000 clips are excluded from character rigs");
+var sharedSkeleton = new AnimationSkeleton(partialRoot, "Base_0000_rig", allowMissingBindings: true, matchActorIdentity: true);
+Check(sharedSkeleton.Matches(allBones, "Idle", "assets/release/actor/0000_shared/animations/idle.anim"), "0000 rigs keep shared clips");
+Check(!actorSkeleton.Matches(allBones, "Idle", "assets/release/common/animations/idle.anim"), "Unidentified clips are excluded from character rigs");
+Check(actorSkeleton.Matches(allBones, "Hero_1234_low_rig_idle", "assets/release/common/animations/idle.anim"), "Unidentified clips with model name identity still match");
 Console.WriteLine("PASS: Controller-free strict bone matching, legacy/hash bindings, root-only safeguards, partial/empty/ambiguous exclusions");
 var pgrRoot = new ImportedFrame { Name = "R3KalieninaMd010031", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
 pgrRoot.AddChild(new ImportedFrame { Name = "Bip001", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One });
