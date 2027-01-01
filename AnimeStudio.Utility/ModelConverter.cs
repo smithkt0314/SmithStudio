@@ -37,7 +37,8 @@ namespace AnimeStudio
                 options.game.Type.IsZZZGroup() ? System.Text.RegularExpressions.Regex.Replace(modelName, @"_(Model|MainCity|NPC|Transform)$", "") : modelName,
                 bonePathHash, MorphList, morphChannelNames,
                 options.game.Type.IsZZZGroup() || options.game.Type is GameType.PGR_CN_JP_TW or GameType.PGR_GLB_KR,
-                allowMissingBindings: options.game.Type == GameType.YiRenZhiXia);
+                allowMissingBindings: options.game.Type == GameType.YiRenZhiXia,
+                matchActorIdentity: options.game.Type == GameType.YiRenZhiXia);
         }
 
         public bool AllowPartialAnimationTracks => options.game.Type == GameType.YiRenZhiXia;
@@ -1132,6 +1133,7 @@ namespace AnimeStudio
                 var path = FixBonePath(GetPathFromHash(binding.path));
                 if (!MorphList.Any(m => m.Path == path && m.Channels.Any(c => c.Name == channelName)))
                     path = GetPathByChannelName(channelName) ?? path;
+                path ??= "unknown " + binding.path;
                 var track = iAnim.FindTrack(path, channelName);
                 if (track.BlendShape == null)
                 {
@@ -1142,7 +1144,7 @@ namespace AnimeStudio
             }
             else if (binding.typeID == ClassIDType.Transform)
             {
-                var path = FixBonePath(GetPathFromHash(binding.path));
+                var path = FixBonePath(GetPathFromHash(binding.path)) ?? "unknown " + binding.path;
                 var track = iAnim.FindTrack(path);
 
                 switch (binding.attribute)

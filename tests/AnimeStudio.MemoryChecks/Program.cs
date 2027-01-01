@@ -581,10 +581,17 @@ var partialSkeleton = new AnimationSkeleton(partialRoot, "Rig", allowMissingBind
 var partialHashes = Enumerable.Range(0, 20).Select(i => AnimationSkeleton.HashPath("Rig/Bone" + i)).ToArray();
 Check(partialSkeleton.Matches(new(partialHashes.Append(AnimationSkeleton.HashPath("Rig/MissingBone")).ToArray(), Array.Empty<string>()), "Idle"),
     "Small number of missing transform bindings tolerated for partial preview");
-Check(!partialSkeleton.Matches(new(partialHashes.Append(AnimationSkeleton.HashPath("Rig/MissingA"))
-    .Append(AnimationSkeleton.HashPath("Rig/MissingB")).ToArray(), Array.Empty<string>()), "Idle"), "Too many missing transform bindings rejected");
+Check(!partialSkeleton.Matches(new(partialHashes.Concat(Enumerable.Range(0, 7)
+    .Select(i => AnimationSkeleton.HashPath("Rig/Missing" + i))).ToArray(), Array.Empty<string>()), "Idle"),
+    "Too many missing transform bindings rejected");
 Check(!new AnimationSkeleton(partialRoot, "Rig").Matches(new(partialHashes
     .Append(AnimationSkeleton.HashPath("Rig/MissingBone")).ToArray(), Array.Empty<string>()), "Idle"), "Default strict clip matching remains unchanged");
+var actorSkeleton = new AnimationSkeleton(partialRoot, "Hero_1234_low_rig", allowMissingBindings: true, matchActorIdentity: true);
+var allBones = new AnimationClipBindings(partialHashes, Array.Empty<string>());
+Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/1234_hero/animations/idle.anim"), "Same actor id clips match");
+Check(!actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/5678_other/animations/idle.anim"), "Different actor id clips are excluded");
+Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/0000_shared/animations/idle.anim"), "Shared actor clips fall back to structural matching");
+Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/common/animations/idle.anim"), "Unidentified clips fall back to structural matching");
 Console.WriteLine("PASS: Controller-free strict bone matching, legacy/hash bindings, root-only safeguards, partial/empty/ambiguous exclusions");
 var pgrRoot = new ImportedFrame { Name = "R3KalieninaMd010031", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
 pgrRoot.AddChild(new ImportedFrame { Name = "Bip001", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One });

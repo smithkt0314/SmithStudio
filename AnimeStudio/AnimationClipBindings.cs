@@ -55,6 +55,8 @@ namespace AnimeStudio
         private readonly bool hasModelIdentity;
         private readonly bool requireIdentity;
         private readonly bool allowMissingBindings;
+        private readonly bool matchActorIdentity;
+        private readonly string[] modelActorIds;
         private readonly string characterFamily;
         private readonly string modelDirectory, modelFile, familyPrefix, familyDirectory;
         private readonly uint modelHash, anchorHash;
@@ -66,12 +68,17 @@ namespace AnimeStudio
 
         public AnimationSkeleton(ImportedFrame root, string modelName, IReadOnlyDictionary<uint, string> aliases = null,
             IReadOnlyList<ImportedMorph> morphs = null, IReadOnlyDictionary<uint, string> channelNames = null,
-            bool requireIdentity = false, bool allowMissingBindings = false)
+            bool requireIdentity = false, bool allowMissingBindings = false, bool matchActorIdentity = false)
         {
             ArgumentNullException.ThrowIfNull(root);
             this.modelName = modelName ?? root.Name ?? string.Empty;
             this.requireIdentity = requireIdentity;
             this.allowMissingBindings = allowMissingBindings;
+            this.matchActorIdentity = matchActorIdentity;
+            modelActorIds = matchActorIdentity
+                ? Regex.Matches(this.modelName, @"(?<!\d)\d{4,6}(?!\d)").Select(match => match.Value)
+                    .Distinct(StringComparer.Ordinal).ToArray()
+                : Array.Empty<string>();
             var family = Regex.Match(this.modelName, @"^([re]\d+[a-z]+?)(?=md(?:\d|common))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             characterFamily = family.Success ? family.Groups[1].Value : null;
             modelDirectory = "/" + this.modelName + "/"; modelFile = "/" + this.modelName + ".";
@@ -142,6 +149,7 @@ namespace AnimeStudio
         public bool Matches(AnimationClipBindings bindings, string clipName, string container = "", bool linked = false)
         {
             if (!MayOwnClip(clipName, container, linked)) return false;
+            if (!linked && IsOtherActor(container)) return false;
             int bindingCount = bindings.Hashes.Length + bindings.Paths.Length + (bindings.Morphs?.Length ?? 0);
             if (!bindings.Readable || bindingCount == 0 || anchor == null) return false;
             var specific = false;
@@ -209,7 +217,18 @@ namespace AnimeStudio
                 : specific || linked || identity;
         }
 
-        public static int MaxMissingBindings(int total) => total >= 10 ? Math.Max(1, total / 20) : 0;
+        public static int MaxMissingBindings(int total) => total >= 10 ? Math.Max(1, total / 4) : 0;
+
+        private bool IsOtherActor(string container)
+        {
+            if (!matchActorIdentity || modelActorIds.Length == 0 || string.IsNullOrEmpty(container)) return false;
+            var match = Regex.Match(container, @"(?:^|[/\\])(?:actor|actors)[/\\](\d+)(?=[_/\\]|$)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!match.Success) return false;
+            var actorId = match.Groups[1].Value;
+            if (actorId.Trim('0').Length == 0) return false;
+            return !modelActorIds.Contains(actorId, StringComparer.Ordinal);
+        }
 
         private bool HasNameIdentity(string clipName)
         {
