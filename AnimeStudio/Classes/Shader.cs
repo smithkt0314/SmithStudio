@@ -286,6 +286,9 @@ namespace AnimeStudio
         public SerializedTagMap m_Tags;
         public int m_LOD;
         public bool lighting;
+        public SerializedShaderFloatValue shadingRate;
+        public SerializedShaderFloatValue shadingRateCombinerOp0;
+        public SerializedShaderFloatValue shadingRateCombinerOp1;
 
         public SerializedShaderState(ObjectReader reader)
         {
@@ -338,6 +341,12 @@ namespace AnimeStudio
             }
             lighting = reader.ReadBoolean();
             reader.AlignStream();
+            if (reader.Game.Type == GameType.YiRenZhiXia && reader.serializedType?.HasField("shadingRate") == true)
+            {
+                shadingRate = new SerializedShaderFloatValue(reader);
+                shadingRateCombinerOp0 = new SerializedShaderFloatValue(reader);
+                shadingRateCombinerOp1 = new SerializedShaderFloatValue(reader);
+            }
         }
     }
 
@@ -662,6 +671,8 @@ namespace AnimeStudio
         public sbyte m_ShaderHardwareTier;
         public ShaderGpuProgramType m_GpuProgramType;
         public SerializedProgramParameters m_Parameters;
+        public int[] m_VSInstructionsStats;
+        public int[] m_FSInstructionsStats;
         public List<VectorParameter> m_VectorParams;
         public List<MatrixParameter> m_MatrixParams;
         public List<TextureParameter> m_TextureParams;
@@ -699,6 +710,12 @@ namespace AnimeStudio
             }
 
             m_Channels = new ParserBindChannels(reader);
+
+            if (reader.Game.Type == GameType.YiRenZhiXia && reader.serializedType?.HasField("m_VSInstructionsStats") == true)
+            {
+                m_VSInstructionsStats = new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() };
+                m_FSInstructionsStats = new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() };
+            }
 
             if ((version[0] >= 2019 && version[0] < 2021) || (version[0] == 2021 && version[1] < 2) || HasGlobalLocalKeywordIndices(reader.serializedType)) //2019 ~2021.1
             {
@@ -841,6 +858,9 @@ namespace AnimeStudio
         public ushort[] m_KeywordIndices;
         public long m_ShaderRequirements;
         public ShaderGpuProgramType m_GpuProgramType;
+        public int m_ShaderCompilerPlatform;
+        public int[] m_VSInstructionsStats;
+        public int[] m_FSInstructionsStats;
 
         public SerializedPlayerSubProgram(ObjectReader reader)
         {
@@ -851,6 +871,12 @@ namespace AnimeStudio
 
             m_ShaderRequirements = reader.ReadInt64();
             m_GpuProgramType = (ShaderGpuProgramType)reader.ReadSByte();
+            if (reader.Game.Type == GameType.YiRenZhiXia && reader.serializedType?.HasField("m_ShaderCompilerPlatform") == true)
+            {
+                m_ShaderCompilerPlatform = reader.ReadInt32();
+                m_VSInstructionsStats = new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() };
+                m_FSInstructionsStats = new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() };
+            }
             reader.AlignStream();
         }
     }
@@ -1221,6 +1247,9 @@ namespace AnimeStudio
         public byte[] m_SubProgramBlob;
         //5.5 and up
         public SerializedShader m_ParsedForm;
+        public byte[] m_ZstdDict;
+        public bool m_UseZstdDict;
+        public int m_CompressionMethod;
         public bool m_UseExternalBlobs;
         public int[] m_SubShaderBinaryDataLODs;
         public List<PPtr<SubShaderBinaryData>> m_SubShaderBinaryData;
@@ -1253,6 +1282,12 @@ namespace AnimeStudio
             {
                 try
                 {
+                    if (reader.Game.Type == GameType.YiRenZhiXia && reader.serializedType?.HasField("m_ZstdDict") == true)
+                    {
+                        m_ZstdDict = reader.ReadUInt8Array();
+                        m_UseZstdDict = reader.ReadBoolean();
+                        m_CompressionMethod = reader.ReadInt32();
+                    }
                     m_ParsedForm = new SerializedShader(reader);
                 } catch (System.IO.EndOfStreamException)
                 {

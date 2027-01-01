@@ -57,6 +57,8 @@ namespace AnimeStudio
         private readonly bool allowMissingBindings;
         private readonly bool matchActorIdentity;
         private readonly string[] modelActorIds;
+        private readonly string modelActorName;
+        private readonly bool facialRig;
         private readonly string characterFamily;
         private readonly string modelDirectory, modelFile, familyPrefix, familyDirectory;
         private readonly uint modelHash, anchorHash;
@@ -79,6 +81,13 @@ namespace AnimeStudio
                 ? Regex.Matches(this.modelName, @"(?<!\d)\d{4,6}(?!\d)").Select(match => match.Value)
                     .Distinct(StringComparer.Ordinal).ToArray()
                 : Array.Empty<string>();
+            facialRig = this.modelName.Contains("facial", StringComparison.OrdinalIgnoreCase);
+            if (matchActorIdentity && modelActorIds.Length > 0)
+            {
+                var actorToken = Regex.Match(this.modelName, @"(?<!\d)\d{4,6}(?!\d)");
+                if (actorToken.Success)
+                    modelActorName = NormalizeActorName(this.modelName[..actorToken.Index]);
+            }
             var family = Regex.Match(this.modelName, @"^([re]\d+[a-z]+?)(?=md(?:\d|common))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             characterFamily = family.Success ? family.Groups[1].Value : null;
             modelDirectory = "/" + this.modelName + "/"; modelFile = "/" + this.modelName + ".";
@@ -222,12 +231,37 @@ namespace AnimeStudio
         private bool IsOtherActor(string container)
         {
             if (!matchActorIdentity || modelActorIds.Length == 0 || string.IsNullOrEmpty(container)) return false;
-            var match = Regex.Match(container, @"(?:^|[/\\])(?:actor|actors)[/\\](\d+)(?=[_/\\]|$)",
+            var match = Regex.Match(container, @"(?:^|[/\\])(?:actor|actors)[/\\](\d+)(?:_([A-Za-z0-9][A-Za-z0-9_]*))?(?=[_./\\]|$)",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (!match.Success) return false;
             var actorId = match.Groups[1].Value;
             if (actorId.Trim('0').Length == 0) return false;
-            return !modelActorIds.Contains(actorId, StringComparer.Ordinal);
+            if (!modelActorIds.Contains(actorId, StringComparer.Ordinal)) return true;
+            // Facial pose clips are authored for the dedicated facial rig. The body
+            // skeleton also carries the same face joints, so without this check the
+            // facial animation library would flood every body rig's clip list.
+            if (!facialRig && container.Contains("facialanimation", StringComparison.OrdinalIgnoreCase)) return true;
+            // Characters in this game can share an actor id while using different
+            // skins and clip sets (e.g. 9100 lveyingzhixing / zhangchulan / ...).
+            if (!facialRig && modelActorName != null && match.Groups[2].Success)
+            {
+                var containerName = NormalizeActorName(match.Groups[2].Value);
+                if (containerName.Length > 0
+                    && !string.Equals(containerName, modelActorName, StringComparison.Ordinal)
+                    && !(modelActorName.Length >= 4 && containerName.Contains(modelActorName, StringComparison.Ordinal))
+                    && !(containerName.Length >= 4 && modelActorName.Contains(containerName, StringComparison.Ordinal)))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string NormalizeActorName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return string.Empty;
+            var builder = new StringBuilder(name.Length);
+            foreach (var c in name)
+                if (char.IsLetterOrDigit(c)) builder.Append(char.ToLowerInvariant(c));
+            return builder.ToString();
         }
 
         private bool HasNameIdentity(string clipName)

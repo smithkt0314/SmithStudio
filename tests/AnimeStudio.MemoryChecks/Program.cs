@@ -590,6 +590,13 @@ var actorSkeleton = new AnimationSkeleton(partialRoot, "Hero_1234_low_rig", allo
 var allBones = new AnimationClipBindings(partialHashes, Array.Empty<string>());
 Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/1234_hero/animations/idle.anim"), "Same actor id clips match");
 Check(!actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/5678_other/animations/idle.anim"), "Different actor id clips are excluded");
+Check(!actorSkeleton.Matches(allBones, "Idle", "assets/release/@artresource/actor/1234_other/animations/idle.anim"), "Same actor id with a different skin name is excluded");
+Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/@artresource/actor/1234_hero_lod1/animations/idle.anim"), "Same actor id with a matching skin name matches");
+Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/@artresource/actor/1234.anim"), "Actor id followed by a file extension still identifies the actor");
+Check(!actorSkeleton.Matches(allBones, "upperLipA_L_tx", "assets/resources/facialanimation/actor/1234.asset"), "Body rigs do not receive facial pose clips");
+var facialSkeleton = new AnimationSkeleton(partialRoot, "Hero_1234_low_facial_rig", allowMissingBindings: true, matchActorIdentity: true);
+Check(facialSkeleton.Matches(allBones, "upperLipA_L_tx", "assets/resources/facialanimation/actor/1234.asset"), "Facial rigs accept their actor's facial animation clips");
+Check(!facialSkeleton.Matches(allBones, "upperLipA_L_tx", "assets/resources/facialanimation/actor/5678.asset"), "Facial rigs reject other actors' facial animation clips");
 Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/actor/0000_shared/animations/idle.anim"), "Shared actor clips fall back to structural matching");
 Check(actorSkeleton.Matches(allBones, "Idle", "assets/release/common/animations/idle.anim"), "Unidentified clips fall back to structural matching");
 Console.WriteLine("PASS: Controller-free strict bone matching, legacy/hash bindings, root-only safeguards, partial/empty/ambiguous exclusions");

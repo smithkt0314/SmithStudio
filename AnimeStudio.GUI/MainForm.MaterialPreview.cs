@@ -140,6 +140,7 @@ namespace AnimeStudio.GUI
                 var m = draw.Material;
                 UploadMaterialTexture(m.Main, true); UploadMaterialTexture(m.Emission, true);
                 UploadMaterialTexture(m.Normal, false); UploadMaterialTexture(m.Mask, false); UploadMaterialTexture(m.Pbr, false);
+                UploadMaterialTexture(m.Ramp, true);
                 if (m.OriginalShader != null)
                     try
                     {
@@ -274,6 +275,7 @@ namespace AnimeStudio.GUI
                 GL.Uniform1(MU("cutoff"), m.Cutoff); GL.Uniform1(MU("transparent"), m.Transparent ? 1 : 0);
                 GL.Uniform1(MU("premultiply"), m.SrcBlend == 1 && m.DstBlend == 10 ? 1 : 0);
                 GL.Uniform1(MU("unlit"), m.Unlit ? 1 : 0); GL.Uniform1(MU("toon"), m.Toon ? 1 : 0);
+                GL.Uniform1(MU("ucToon"), m.UcToon ? 1 : 0);
                 GL.Uniform1(MU("pgrMask"), m.PgrMask ? 1 : 0); GL.Uniform1(MU("normalScale"), m.NormalScale);
                 GL.Uniform1(MU("normalPacking"), m.Normal?.Texture.NormalPacking ?? 0);
                 GL.Uniform1(MU("shadowThreshold"), m.ShadowThreshold); GL.Uniform1(MU("shadowSmooth"), m.ShadowSmooth);
@@ -283,11 +285,12 @@ namespace AnimeStudio.GUI
                 BindMaterialTexture("mainTex", m.Main, 0, true, draw.HasUV); BindMaterialTexture("normalTex", m.Normal, 1, false, draw.HasUV);
                 BindMaterialTexture("maskTex", m.Mask, 2, false, draw.HasUV); BindMaterialTexture("emissionTex", m.Emission, 3, true, draw.HasUV);
                 BindMaterialTexture("pbrTex", m.Pbr, 4, false, draw.HasUV);
+                BindMaterialTexture("rampTex", m.Ramp, 5, true, true);
                 GL.DrawElements(PrimitiveType.Triangles, draw.Count, DrawElementsType.UnsignedInt, (IntPtr)(draw.Start * sizeof(int)));
             }
             GL.DepthMask(true); GL.Disable(EnableCap.Blend); GL.Disable(EnableCap.CullFace);
             originalRenderer.Unbind();
-            for (int i = 0; i < 5; i++) { GL.ActiveTexture(TextureUnit.Texture0 + i); GL.BindTexture(TextureTarget.Texture2D, 0); }
+            for (int i = 0; i < 6; i++) { GL.ActiveTexture(TextureUnit.Texture0 + i); GL.BindTexture(TextureTarget.Texture2D, 0); }
             GL.ActiveTexture(TextureUnit.Texture0);
         }
 
@@ -307,12 +310,12 @@ namespace AnimeStudio.GUI
                 finally { GL.DeleteShader(shader); }
             }
             Compile(ShaderType.VertexShader, MaterialVertexShader); Compile(ShaderType.FragmentShader, MaterialFragmentShader);
-            GL.BindAttribLocation(materialProgram, 0, "vertexPosition"); GL.BindAttribLocation(materialProgram, 1, "normalDirection"); GL.BindAttribLocation(materialProgram, 3, "vertexUV");
+            GL.BindAttribLocation(materialProgram, 0, "vertexPosition"); GL.BindAttribLocation(materialProgram, 2, "vertexColor"); GL.BindAttribLocation(materialProgram, 1, "normalDirection"); GL.BindAttribLocation(materialProgram, 3, "vertexUV");
             GL.LinkProgram(materialProgram); GL.GetProgram(materialProgram, GetProgramParameterName.LinkStatus, out var linked);
             if (linked == 0) throw new InvalidOperationException(GL.GetProgramInfoLog(materialProgram));
-            foreach (var name in new[] { "modelMatrix", "viewMatrix", "projMatrix", "displayMode", "baseColor", "shadowColor", "emissionColor", "rimColor", "specularColor", "specularStrength", "specularPower", "cutoff", "transparent", "premultiply", "unlit", "toon", "pgrMask", "normalScale", "normalPacking", "shadowThreshold", "shadowSmooth", "emissionStrength", "rimStrength", "rimPower", "metallic", "roughness" })
+            foreach (var name in new[] { "modelMatrix", "viewMatrix", "projMatrix", "displayMode", "baseColor", "shadowColor", "emissionColor", "rimColor", "specularColor", "specularStrength", "specularPower", "cutoff", "transparent", "premultiply", "unlit", "toon", "ucToon", "pgrMask", "normalScale", "normalPacking", "shadowThreshold", "shadowSmooth", "emissionStrength", "rimStrength", "rimPower", "metallic", "roughness" })
                 materialUniforms[name] = GL.GetUniformLocation(materialProgram, name);
-            foreach (var name in new[] { "mainTex", "normalTex", "maskTex", "emissionTex", "pbrTex" })
+            foreach (var name in new[] { "mainTex", "normalTex", "maskTex", "emissionTex", "pbrTex", "rampTex" })
                 textureUniforms[name] = (GL.GetUniformLocation(materialProgram, name), GL.GetUniformLocation(materialProgram, name + "Enabled"), GL.GetUniformLocation(materialProgram, name + "ST"));
         }
 
@@ -321,9 +324,11 @@ namespace AnimeStudio.GUI
             in vec3 vertexPosition;
             in vec3 normalDirection;
             in vec2 vertexUV;
+            in vec4 vertexColor;
             uniform mat4 modelMatrix, viewMatrix, projMatrix;
             out vec3 viewPosition, viewNormal;
             out vec2 uv;
+            out vec4 vColor;
             void main() {
                 mat4 mv = viewMatrix * modelMatrix;
                 vec4 position = mv * vec4(vertexPosition, 1.0);
@@ -331,26 +336,42 @@ namespace AnimeStudio.GUI
                 viewPosition = position.xyz;
                 viewNormal = transpose(inverse(mat3(mv))) * normalDirection;
                 uv = vertexUV;
+                vColor = vertexColor;
             }
             """;
         private const string MaterialFragmentShader = """
             #version 330 core
             in vec3 viewPosition, viewNormal;
             in vec2 uv;
+            in vec4 vColor;
             out vec4 outputColor;
-            uniform sampler2D mainTex, normalTex, maskTex, emissionTex, pbrTex;
-            uniform bool mainTexEnabled, normalTexEnabled, maskTexEnabled, emissionTexEnabled, pbrTexEnabled;
-            uniform vec4 mainTexST, normalTexST, maskTexST, emissionTexST, pbrTexST;
+            uniform sampler2D mainTex, normalTex, maskTex, emissionTex, pbrTex, rampTex;
+            uniform bool mainTexEnabled, normalTexEnabled, maskTexEnabled, emissionTexEnabled, pbrTexEnabled, rampTexEnabled;
+            uniform vec4 mainTexST, normalTexST, maskTexST, emissionTexST, pbrTexST, rampTexST;
             uniform vec4 baseColor, shadowColor, emissionColor, rimColor, specularColor;
             uniform float cutoff, normalScale, shadowThreshold, shadowSmooth, emissionStrength, rimStrength, rimPower, metallic, roughness, specularStrength, specularPower;
-            uniform bool transparent, premultiply, unlit, toon, pgrMask;
+            uniform bool transparent, premultiply, unlit, toon, ucToon, pgrMask;
             uniform int normalPacking, displayMode;
             vec2 texUV(vec4 st) { return uv * st.xy + st.zw; }
             void main() {
-                vec4 albedo = baseColor * (mainTexEnabled ? texture(mainTex, texUV(mainTexST)) : vec4(1.0));
-                if (cutoff >= 0.0 && albedo.a < cutoff) discard;
                 vec3 n = normalize(viewNormal);
                 if (!gl_FrontFacing) n = -n;
+                vec3 light = normalize(vec3(0.4, 0.65, 0.7));
+                float halfLambert = dot(n, light) * 0.5 + 0.5;
+                vec4 albedo;
+                if (ucToon) {
+                    float row = floor(clamp(vColor.r, 0.0, 0.9999) * 16.0);
+                    vec2 rampUV = vec2(clamp(halfLambert, 0.0, 1.0), (row + 0.5) / 16.0);
+                    vec3 ramp = rampTexEnabled ? texture(rampTex, rampUV).rgb : vec3(1.0);
+                    vec3 base = ramp * baseColor.rgb;
+                    if (mainTexEnabled) {
+                        vec4 pattern = texture(mainTex, texUV(mainTexST));
+                        albedo = vec4(mix(base, base * pattern.rgb, clamp(pattern.a, 0.0, 1.0)), baseColor.a);
+                    } else albedo = vec4(base, baseColor.a);
+                } else {
+                    albedo = baseColor * (mainTexEnabled ? texture(mainTex, texUV(mainTexST)) : vec4(1.0));
+                }
+                if (cutoff >= 0.0 && albedo.a < cutoff) discard;
                 if (normalTexEnabled) {
                     vec2 tuv = texUV(normalTexST);
                     vec3 dp1 = dFdx(viewPosition), dp2 = dFdy(viewPosition);
@@ -366,8 +387,6 @@ namespace AnimeStudio.GUI
                         n = normalize(mat3(t, b, n) * vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))));
                     }
                 }
-                vec3 light = normalize(vec3(0.4, 0.65, 0.7));
-                float halfLambert = dot(n, light) * 0.5 + 0.5;
                 vec4 mask = maskTexEnabled ? texture(maskTex, texUV(maskTexST)) : vec4(1.0, 0.0, 1.0, 1.0);
                 // XCharacter's serialized _MaskTex description specifies R: specular range,
                 // G: shadow, B: specular intensity/emission gradient, A: emission mask.

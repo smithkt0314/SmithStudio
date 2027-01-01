@@ -752,6 +752,19 @@ namespace AnimeStudio
                     iMat.Preview.Mask = previewTextures.Read(mat, "_MaskTex", "_OcclusionMap");
                     iMat.Preview.Emission = previewTextures.Read(mat, "_EmissionMap", "_EmissionTex");
                     iMat.Preview.Pbr = previewTextures.Read(mat, "_PBRMask", "_MetallicGlossMap");
+                    if (!string.IsNullOrEmpty(shaderName) && shaderName.StartsWith("UC/", StringComparison.Ordinal))
+                    {
+                        // UC characters use the diffuse alpha as a pattern blend mask and
+                        // take the base outfit colour from a ramp selected by vertex colour.
+                        // Without this the alpha mask looks like broken white/blue patches.
+                        iMat.Preview.UcToon = true;
+                        iMat.Preview.Unlit = true;
+                        iMat.Preview.Transparent = false;
+                        iMat.Preview.DepthWrite = true;
+                        iMat.Preview.Cutoff = -1;
+                        iMat.Preview.Profile = "UC toon approximation";
+                        iMat.Preview.Ramp = previewTextures.Read(mat, "_RampMap");
+                    }
                     try
                     {
                         if (mat.m_Shader.TryGet(out var originalShader)) previewShaders.Attach(iMat.Preview, mat, originalShader, previewTextures);

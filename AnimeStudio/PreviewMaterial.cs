@@ -14,7 +14,9 @@ namespace AnimeStudio
         public float SpecularStrength, SpecularPower = 22;
         public int Cull = 2, SrcBlend = 1, DstBlend, RenderQueue = 2000;
         public bool DepthWrite = true, Transparent, Unlit, Toon, PgrMask;
+        public bool UcToon;
         public PreviewTextureSlot Main, Normal, Mask, Emission, Pbr;
+        public PreviewTextureSlot Ramp;
         public OriginalPreviewShader OriginalShader;
         public OriginalPreviewShader OriginalLightmapShader;
         public string OriginalShaderError;
