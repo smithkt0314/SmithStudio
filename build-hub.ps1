@@ -16,7 +16,7 @@ function Copy-SourceTree([string]$source, [string]$destination) {
 }
 function Replace-Once([string]$path, [string]$before, [string]$after) {
     $content = [IO.File]::ReadAllText($path)
-    if (($content.Split($before, [StringSplitOptions]::None).Count - 1) -ne 1) {
+    if ([regex]::Matches($content, [regex]::Escape($before)).Count -ne 1) {
         throw "FModel integration point changed: $path ($before)"
     }
     [IO.File]::WriteAllText($path, $content.Replace($before, $after))
@@ -28,6 +28,7 @@ foreach ($process in Get-Process -ErrorAction SilentlyContinue) {
         throw 'Close the running StudioHub and its workspaces before rebuilding.'
     }
 }
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $output, $stage | Out-Null
 # Keep the source checkout read-only. All integration edits and build intermediates live here.
 foreach ($folder in 'FModel', 'CUE4Parse\CUE4Parse', 'CUE4Parse\CUE4Parse-Conversion', 'Snooper\Editor', 'Snooper\Snooper') {
@@ -53,7 +54,12 @@ $settingsText = [regex]::Replace($settingsText, 'public static readonly string F
 [IO.File]::WriteAllText($settings, $settingsText)
 $window = Join-Path $stage 'FModel\MainWindow.xaml.cs'
 Replace-Once $window '        InitializeComponent();' "        InitializeComponent();`r`n        Loaded += (_, _) => StudioSpineInput.Attach(this);"
-Replace-Once $window '        await _applicationView.UpdateProvider(true);' "        await _applicationView.UpdateProvider(true);`r`n        StudioBootstrap.ShowPackages();"
+if ([IO.File]::ReadAllText($window).Contains('await _applicationView.UpdateProvider(true);')) {
+    Replace-Once $window '        await _applicationView.UpdateProvider(true);' "        await _applicationView.UpdateProvider(true);`r`n        StudioBootstrap.ShowPackages();"
+} else {
+    # Newer FModel loads the provider through ReloadAes(), which replaced UpdateProvider(true).
+    Replace-Once $window '        await _applicationView.ReloadAes();' "        await _applicationView.ReloadAes();`r`n        StudioBootstrap.ShowPackages();"
+}
 $tabs = Join-Path $stage 'FModel\ViewModels\TabControlViewModel.cs'
 Replace-Once $tabs 'public class TabItem : ViewModel' 'public partial class TabItem : ViewModel'
 Replace-Once $tabs '            _images.Clear();' "            CloseVideo();`r`n            _images.Clear();"

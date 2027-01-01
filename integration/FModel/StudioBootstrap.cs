@@ -5,7 +5,7 @@ using System.Linq;
 using System.Windows;
 using CUE4Parse.UE4.Versions;
 using FModel.Settings;
-using FModel.ViewModels.ApiEndpoints.Models;
+using FModel.Api.Models;
 using Newtonsoft.Json;
 
 namespace FModel;
@@ -32,7 +32,7 @@ internal static class StudioBootstrap
             throw new InvalidOperationException("Unknown Unreal game profile.");
         var settings = UserSettings.Default;
         ImportMatchingProfile(settings, folder);
-        var profile = DirectorySettings.Default(game == EGame.GAME_WutheringWaves ? "Wuthering Waves" : "Unreal Engine", folder, true, game);
+        var profile = GameSettings.Default(game == EGame.GAME_WutheringWaves ? "Wuthering Waves" : "Unreal Engine", folder, true, game);
         profile.UeVersion = game;
         var key = Environment.GetEnvironmentVariable("ANIMESTUDIO_AES");
         if (!string.IsNullOrWhiteSpace(key)) profile.AesKeys.MainKey = key;
@@ -87,7 +87,7 @@ internal static class StudioBootstrap
         }
     }
 
-    internal static void MergeMissingKeys(DirectorySettings target, DirectorySettings source)
+    internal static void MergeMissingKeys(GameSettings target, GameSettings source)
     {
         if (source.AesKeys == null) return;
         target.AesKeys ??= new AesResponse();
