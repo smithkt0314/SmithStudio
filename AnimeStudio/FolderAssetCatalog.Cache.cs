@@ -59,7 +59,7 @@ namespace AnimeStudio
                         if (game.Type is GameType.PGR_GLB_KR or GameType.PGR_CN_JP_TW ||
                             game is UnityCNGame cn && cn.Key.Name.StartsWith("Punishing Gray Raven", StringComparison.OrdinalIgnoreCase))
                             signature.Write("PGRPublisherHeader:1");
-                        if (game.Type == GameType.YiRenZhiXia) signature.Write("YiRenContainer:3");
+                        if (game.Type == GameType.YiRenZhiXia) signature.Write("YiRenContainer:4");
                         signature.Write(includeHidden);
                         if (!string.IsNullOrEmpty(unityVersion)) signature.Write("UnityVersion:" + unityVersion);
                         if (game.Type.IsGISubGroup() && !string.IsNullOrEmpty(ResourceIndex.Fingerprint)) signature.Write("AssetIndex:" + ResourceIndex.Fingerprint);

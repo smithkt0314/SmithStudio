@@ -284,6 +284,37 @@ namespace AnimeStudio
                 m_RootMotionSkeletonIndexArray = reader.ReadInt32Array();
             }
 
+            if (reader.serializedType?.HasField("m_RetargetBoneHashArray") == true)
+            {
+                int count = reader.ReadInt32();
+                if (count < 0 || (long)count * 4 > reader.BytesLeft())
+                    throw new InvalidDataException("Avatar retarget bone hash count exceeds the object boundary.");
+                reader.Position += count * 4L;
+            }
+            if (reader.serializedType?.HasField("m_RetargetBoneDataArray") == true)
+            {
+                int count = reader.ReadInt32();
+                if (count < 0 || (long)count * 96 > reader.BytesLeft())
+                    throw new InvalidDataException("Avatar retarget bone data count exceeds the object boundary.");
+                reader.Position += count * 96L;
+            }
+            if (reader.serializedType?.HasField("m_IKCorrectionDataArray") == true)
+            {
+                int count = reader.ReadInt32();
+                if (count < 0 || (long)count * 12 > reader.BytesLeft())
+                    throw new InvalidDataException("Avatar IK correction count exceeds the object boundary.");
+                for (int i = 0; i < count; i++)
+                {
+                    if (reader.BytesLeft() < 12)
+                        throw new InvalidDataException("Avatar IK correction entry exceeds the object boundary.");
+                    reader.Position += 8; // method, ik_bone_Index
+                    int boneCount = reader.ReadInt32();
+                    if (boneCount < 0 || (long)boneCount * 4 > reader.BytesLeft())
+                        throw new InvalidDataException("Avatar IK correction bone count exceeds the object boundary.");
+                    reader.Position += boneCount * 4L;
+                }
+            }
+
             // Optional ZZZ root-motion flags are resolved with the following
             // TOS/HumanDescription, since one Unity version uses both layouts.
         }
@@ -356,6 +387,8 @@ namespace AnimeStudio
         public bool m_HasTranslationDoF;
         public bool m_HasExtraRoot;
         public bool m_SkeletonHasParents;
+        public bool m_TrimDigitTransform;
+        public int m_RetargetBonesCount;
         public HumanDescription(ObjectReader reader)
         {
             int numHumans = reader.ReadInt32();
@@ -389,6 +422,31 @@ namespace AnimeStudio
             m_HasExtraRoot = reader.ReadBoolean();
             m_SkeletonHasParents = reader.ReadBoolean();
             reader.AlignStream();
+
+            if (reader.serializedType?.HasField("m_TrimDigitTransform") == true)
+            {
+                m_TrimDigitTransform = reader.ReadBoolean();
+                reader.AlignStream();
+            }
+            if (reader.serializedType?.HasField("m_RetargetBones") == true)
+            {
+                int count = reader.ReadInt32();
+                if (count < 0 || (long)count * 96 > reader.BytesLeft())
+                    throw new InvalidDataException("Avatar retarget bones count exceeds the object boundary.");
+                m_RetargetBonesCount = count;
+                for (int i = 0; i < count; i++)
+                {
+                    _ = reader.ReadAlignedString(); // name
+                    _ = reader.ReadInt32(); // boneType
+                    _ = reader.ReadVector3(); // localPosition
+                    _ = reader.ReadQuaternion(); // localRotation
+                    _ = reader.ReadVector3(); // position
+                    _ = reader.ReadQuaternion(); // rotation
+                    _ = reader.ReadQuaternion(); // parentRotation
+                    _ = reader.ReadQuaternion(); // parentRotationInverse
+                }
+                reader.AlignStream();
+            }
         }
     }
 
@@ -397,6 +455,7 @@ namespace AnimeStudio
         public uint m_AvatarSize;
         public AvatarConstant m_Avatar;
         public Dictionary<uint, string> m_TOS;
+        public uint m_hashId;
 
         public HumanDescription m_HumanDescription;
 
@@ -428,6 +487,10 @@ namespace AnimeStudio
                 ReadTail(reader);
                 HasRootMotionSkeletonFlag = true;
                 m_Avatar.m_UseNextLevelForRootMotionSkeleton = flag != 0;
+            }
+            if (reader.serializedType?.HasField("m_hashId") == true)
+            {
+                m_hashId = reader.ReadUInt32();
             }
         }
 

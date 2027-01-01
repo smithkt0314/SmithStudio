@@ -16,6 +16,7 @@ namespace AnimeStudio
         private readonly NMatrix[] world;
         private readonly MeshState[] meshes;
         private ImportedAnimationKeyframedTrack[] tracks;
+        private readonly bool allowPartialTracks;
         private float startTime;
         public NVector[] Positions { get; }
         public NVector[] Normals { get; }
@@ -37,9 +38,10 @@ namespace AnimeStudio
             public NVector[] MorphPositions, MorphNormals, MorphTangents;
         }
 
-        public ModelAnimationPlayer(IImported model)
+        public ModelAnimationPlayer(IImported model, bool allowPartialTracks = false)
         {
             ArgumentNullException.ThrowIfNull(model);
+            this.allowPartialTracks = allowPartialTracks;
             var nodes = new List<ImportedFrame>();
             var parentList = new List<int>();
             void Add(ImportedFrame frame, int parent)
@@ -127,8 +129,11 @@ namespace AnimeStudio
             }
             if (unmatched > 0)
             {
-                reason = $"선택한 Animator에 없는 본 경로가 {unmatched}개 있습니다. 부분 연결로 인한 잘못된 포즈를 방지하기 위해 재생하지 않습니다.";
-                return false;
+                if (!allowPartialTracks || matched == 0 || unmatched > AnimationSkeleton.MaxMissingBindings(transformTracks))
+                {
+                    reason = $"선택한 Animator에 없는 본 경로가 {unmatched}개 있습니다. 부분 연결로 인한 잘못된 포즈를 방지하기 위해 재생하지 않습니다.";
+                    return false;
+                }
             }
             if (matched + matchedMorphs == 0 || !float.IsFinite(begin) || !float.IsFinite(end))
             {

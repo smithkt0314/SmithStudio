@@ -574,6 +574,17 @@ Check(!new AnimationSkeleton(genericRoot, "Root").Matches(new(new[] { AnimationS
 Check(!skeletonMatch.Matches(new(new[] { 0u }, Array.Empty<string>()), "Door_HeroAlpha_Open"), "An embedded name alone does not identify a root-only clip");
 matchRoot.AddChild(new ImportedFrame { Name = "Spine", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One });
 Check(!new AnimationSkeleton(matchRoot, "HeroAlpha").Matches(new(new[] { AnimationSkeleton.HashPath("Spine") }, Array.Empty<string>()), "Idle"), "Ambiguous duplicate bone paths excluded");
+var partialRoot = new ImportedFrame { Name = "Rig", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
+for (int i = 0; i < 20; i++)
+    partialRoot.AddChild(new ImportedFrame { Name = "Bone" + i, LocalRotation = Quaternion.Zero, LocalScale = Vector3.One });
+var partialSkeleton = new AnimationSkeleton(partialRoot, "Rig", allowMissingBindings: true);
+var partialHashes = Enumerable.Range(0, 20).Select(i => AnimationSkeleton.HashPath("Rig/Bone" + i)).ToArray();
+Check(partialSkeleton.Matches(new(partialHashes.Append(AnimationSkeleton.HashPath("Rig/MissingBone")).ToArray(), Array.Empty<string>()), "Idle"),
+    "Small number of missing transform bindings tolerated for partial preview");
+Check(!partialSkeleton.Matches(new(partialHashes.Append(AnimationSkeleton.HashPath("Rig/MissingA"))
+    .Append(AnimationSkeleton.HashPath("Rig/MissingB")).ToArray(), Array.Empty<string>()), "Idle"), "Too many missing transform bindings rejected");
+Check(!new AnimationSkeleton(partialRoot, "Rig").Matches(new(partialHashes
+    .Append(AnimationSkeleton.HashPath("Rig/MissingBone")).ToArray(), Array.Empty<string>()), "Idle"), "Default strict clip matching remains unchanged");
 Console.WriteLine("PASS: Controller-free strict bone matching, legacy/hash bindings, root-only safeguards, partial/empty/ambiguous exclusions");
 var pgrRoot = new ImportedFrame { Name = "R3KalieninaMd010031", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
 pgrRoot.AddChild(new ImportedFrame { Name = "Bip001", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One });

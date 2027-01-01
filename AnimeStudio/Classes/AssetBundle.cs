@@ -10,12 +10,17 @@ namespace AnimeStudio
     {
         public int preloadIndex;
         public int preloadSize;
+        public string path;
         public PPtr<Object> asset;
 
         public AssetInfo(ObjectReader reader)
         {
             preloadIndex = reader.ReadInt32();
             preloadSize = reader.ReadInt32();
+            if (reader.serializedType?.HasField("path") == true)
+            {
+                path = reader.ReadAlignedString();
+            }
             asset = new PPtr<Object>(reader);
         }
     }
@@ -41,9 +46,25 @@ namespace AnimeStudio
 
             var m_ContainerSize = reader.ReadInt32();
             m_Container = new List<KeyValuePair<string, AssetInfo>>();
+            var keyNode = reader.serializedType?.FindMapKeyNode("m_Container");
+            bool stringKey = keyNode == null || keyNode.m_Type == "string";
             for (int i = 0; i < m_ContainerSize; i++)
             {
-                m_Container.Add(new KeyValuePair<string, AssetInfo>(reader.ReadAlignedString(), new AssetInfo(reader)));
+                string key;
+                if (stringKey)
+                {
+                    key = reader.ReadAlignedString();
+                }
+                else
+                {
+                    key = Convert.ToHexString(reader.ReadBytes(keyNode.m_ByteSize > 0 ? keyNode.m_ByteSize : 8));
+                }
+                var info = new AssetInfo(reader);
+                if (!stringKey && !string.IsNullOrEmpty(info.path))
+                {
+                    key = info.path;
+                }
+                m_Container.Add(new KeyValuePair<string, AssetInfo>(key, info));
             }
         }
     }

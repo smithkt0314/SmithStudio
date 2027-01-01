@@ -36,8 +36,11 @@ namespace AnimeStudio
             return new(RootFrame,
                 options.game.Type.IsZZZGroup() ? System.Text.RegularExpressions.Regex.Replace(modelName, @"_(Model|MainCity|NPC|Transform)$", "") : modelName,
                 bonePathHash, MorphList, morphChannelNames,
-                options.game.Type.IsZZZGroup() || options.game.Type is GameType.PGR_CN_JP_TW or GameType.PGR_GLB_KR);
+                options.game.Type.IsZZZGroup() || options.game.Type is GameType.PGR_CN_JP_TW or GameType.PGR_GLB_KR,
+                allowMissingBindings: options.game.Type == GameType.YiRenZhiXia);
         }
+
+        public bool AllowPartialAnimationTracks => options.game.Type == GameType.YiRenZhiXia;
 
         /// <summary>Keep converted geometry and binding names, release source Unity objects.</summary>
         public void DetachPreviewSources()
@@ -165,6 +168,21 @@ namespace AnimeStudio
             m_Animator.m_GameObject.TryGet(out var m_GameObject);
             InitWithGameObject(m_GameObject, m_Animator.m_HasTransformHierarchy);
             bonePathHash[0] = GetTransformPath(m_GameObject.m_Transform);
+            if (avatar != null && !string.IsNullOrEmpty(bonePathHash[0]))
+            {
+                // Avatar and clip paths are relative to the avatar root, while the
+                // prefab may keep extra ancestor transforms above the Animator object.
+                // Map those hashes to the real frame paths so clip search and playback
+                // resolve the same bones.
+                var animatorPath = bonePathHash[0];
+                foreach (var pair in avatar.m_TOS)
+                {
+                    if (string.IsNullOrEmpty(pair.Value)) continue;
+                    var frame = RootFrame?.FindFrameByPath(animatorPath + "/" + pair.Value);
+                    if (frame != null)
+                        bonePathHash[pair.Key] = frame.Path;
+                }
+            }
         }
 
         private void InitWithGameObject(GameObject m_GameObject, bool hasTransformHierarchy = true)

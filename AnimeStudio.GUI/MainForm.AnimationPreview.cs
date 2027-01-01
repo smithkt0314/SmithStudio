@@ -139,7 +139,7 @@ namespace AnimeStudio.GUI
             try { animationReferences.AddRange(AnimatorClipReferences.Read(animator)); }
             catch (Exception e) { Logger.Warning("Unable to read Animator clip references: " + e.Message); }
             model.DetachPreviewSources();
-            var player = new ModelAnimationPlayer(model);
+            var player = new ModelAnimationPlayer(model, model.AllowPartialAnimationTracks);
             animationModel = model;
             animationPlayer = player;
             morphChannel.Items.AddRange(player.MorphChannels.Cast<object>().ToArray());

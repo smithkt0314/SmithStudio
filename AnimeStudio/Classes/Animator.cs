@@ -10,6 +10,9 @@ namespace AnimeStudio
         public PPtr<Avatar> m_Avatar;
         public PPtr<RuntimeAnimatorController> m_Controller;
         public bool m_HasTransformHierarchy = true;
+        public bool m_PlaybackScaleCurve;
+        public bool m_ApplyIKCorrection;
+        public bool m_WriteDefaultValuesOnDisable;
 
         public override string Name => m_GameObject.Name;
 
@@ -41,6 +44,14 @@ namespace AnimeStudio
 
             if (version[0] >= 5) //5.0 and up
             {
+                if (reader.serializedType?.HasField("m_PlaybackScaleCurve") == true)
+                {
+                    m_PlaybackScaleCurve = reader.ReadBoolean();
+                }
+                if (reader.serializedType?.HasField("m_ApplyIKCorrection") == true)
+                {
+                    m_ApplyIKCorrection = reader.ReadBoolean();
+                }
                 var m_LinearVelocityBlending = reader.ReadBoolean();
                 if (version[0] > 2021 || (version[0] == 2021 && version[1] >= 2)) //2021.2 and up
                 {
@@ -71,6 +82,10 @@ namespace AnimeStudio
             if (version[0] >= 2018) //2018 and up
             {
                 var m_KeepAnimatorControllerStateOnDisable = reader.ReadBoolean();
+                if (reader.serializedType?.HasField("m_WriteDefaultValuesOnDisable") == true)
+                {
+                    m_WriteDefaultValuesOnDisable = reader.ReadBoolean();
+                }
                 reader.AlignStream();
             }
         }

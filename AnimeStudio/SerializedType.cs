@@ -19,6 +19,23 @@ namespace AnimeStudio
         public string m_AsmName;
 
         public bool Match(params string[] hashes) => hashes.Any(x => x == Convert.ToHexString(m_OldTypeHash));
+        public bool HasField(string name) => m_Type?.m_Nodes?.Any(node => node.m_Name == name) == true;
+        public TypeTreeNode FindMapKeyNode(string fieldName)
+        {
+            var nodes = m_Type?.m_Nodes;
+            if (nodes == null) return null;
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (nodes[i].m_Name != fieldName) continue;
+                int baseLevel = nodes[i].m_Level;
+                for (int j = i + 1; j < nodes.Count && nodes[j].m_Level > baseLevel; j++)
+                {
+                    if (nodes[j].m_Level == baseLevel + 3) return nodes[j];
+                }
+                return null;
+            }
+            return null;
+        }
         public override string ToString()
         {
             var sb = new StringBuilder();
