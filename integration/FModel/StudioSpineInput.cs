@@ -24,9 +24,11 @@ internal static class StudioSpineInput
     {
         var menu = Children<Menu>(window).FirstOrDefault();
         if (menu == null) return;
-        var settings = menu.Items.OfType<MenuItem>().FirstOrDefault(i => i.Header?.ToString() == "Settings");
-        if (settings == null) return;
-        var input = new MenuItem { Header = "Spine input version" };
+        // Adding children to the Settings command turns it into a submenu header in WPF.
+        var views = menu.Items.OfType<MenuItem>().FirstOrDefault(i => i.Header?.ToString() == "Views");
+        const string inputHeader = "Spine input version";
+        if (views == null || views.Items.OfType<MenuItem>().Any(i => i.Header?.ToString() == inputHeader)) return;
+        var input = new MenuItem { Header = inputHeader };
         foreach (string version in SpineInputSettings.Versions)
         {
             var choice = new MenuItem { Header = SpineInputSettings.Display(version), IsCheckable = true, Tag = version };
@@ -38,7 +40,8 @@ internal static class StudioSpineInput
             input.Items.Add(choice);
         }
         input.SubmenuOpened += (_, _) => { string selected = new SpineInputSettings("Unreal").Version; foreach (MenuItem choice in input.Items) choice.IsChecked = (string)choice.Tag == selected; };
-        settings.Items.Add(new Separator()); settings.Items.Add(input);
+        views.Items.Add(new Separator());
+        views.Items.Add(input);
     }
 
     // Raw Spine assets in an Unreal package use the same versioned reader as Unity.
