@@ -20,6 +20,8 @@ namespace AnimeStudio
         public BuildType buildType;
         public List<Object> Objects;
         public Dictionary<long, Object> ObjectsDic;
+        private Dictionary<long, ObjectInfo> objectInfoById;
+        private readonly HashSet<long> readingObjects = new();
 
         public SerializedFileHeader header;
         private byte m_FileEndianess;
@@ -413,6 +415,32 @@ namespace AnimeStudio
             Logger.Verbose($"Caching object with {obj.m_PathID} in file {fileName}...");
             Objects.Add(obj);
             ObjectsDic.Add(obj.m_PathID, obj);
+        }
+
+        public bool TryGetObject(long pathId, out Object obj)
+        {
+            if (ObjectsDic.TryGetValue(pathId, out obj))
+                return true;
+            if (!assetsManager.LazyLoadObjects)
+                return false;
+            objectInfoById ??= m_Objects.ToDictionary(info => info.m_PathID);
+            if (!objectInfoById.TryGetValue(pathId, out var info) || !readingObjects.Add(pathId))
+                return false;
+            try
+            {
+                obj = assetsManager.ReadObject(this, info);
+                return true;
+            }
+            finally
+            {
+                readingObjects.Remove(pathId);
+            }
+        }
+
+        internal ObjectReader OpenObjectReader(long pathId)
+        {
+            objectInfoById ??= m_Objects.ToDictionary(info => info.m_PathID);
+            return objectInfoById.TryGetValue(pathId, out var info) ? new ObjectReader(reader, this, info, game) : null;
         }
 
         private static int DecodeClassID(int value)

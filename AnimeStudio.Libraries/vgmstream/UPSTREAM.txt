@@ -1,0 +1,6 @@
+Source: C:\P4\Tool\vgmstream
+Upstream: https://github.com/vgmstream/vgmstream
+Revision: d9875b1fff307e4759dfb85e49e3d5e6fb196f7c
+Built from local sources; no upstream sources modified.
+Native bridge source: AnimeStudio.Vgmstream/bridge.c
+Codec DLLs are the upstream checkout bundled x64 dependencies. See licenses/.

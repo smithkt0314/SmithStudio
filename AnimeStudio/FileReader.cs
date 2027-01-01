@@ -38,6 +38,12 @@ namespace AnimeStudio
         {
             var signature = this.ReadStringToNull(20);
             Position = 0;
+            if (signature.Length == 4 && signature[0] == '\f' && YiRenCatalog.HasSignature(ReadBytes(8)))
+            {
+                Position = 0;
+                return FileType.YiRenBundle;
+            }
+            Position = 0;
             Logger.Verbose($"Parsed signature is {signature}");
             switch (signature)
             {
@@ -183,6 +189,8 @@ namespace AnimeStudio
         public static FileReader PreProcessing(this FileReader reader, Game game)
         {
             Logger.Verbose($"Applying preprocessing to file {reader.FileName}");
+            if (reader.FileType == FileType.ResourceFile)
+                reader = ParsePgrHeader(reader);
             if (reader.FileType == FileType.ResourceFile || !game.Type.IsNormal())
             {
                 Logger.Verbose("File is encrypted !!");

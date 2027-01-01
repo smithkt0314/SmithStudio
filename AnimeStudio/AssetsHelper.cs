@@ -17,13 +17,14 @@ namespace AnimeStudio
 {
     public static class AssetsHelper
     {
-        public const string MapName = "Maps";
+        public static readonly string MapName = Path.Combine(AppContext.BaseDirectory, "Maps");
 
         public static bool Minimal = true;
         public static CancellationTokenSource tokenSource = new CancellationTokenSource();
 
         private static string BaseFolder = "";
         private static Dictionary<string, Entry> CABMap = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        public static GameType? CABGameType { get; private set; }
         private static Dictionary<string, HashSet<long>> Offsets = new Dictionary<string, HashSet<long>>();
         private static AssetsManager assetsManager = new AssetsManager() { Silent = true, SkipProcess = true, ResolveDependencies = false };
 
@@ -53,6 +54,7 @@ namespace AnimeStudio
         public static void Clear()
         {
             CABMap.Clear();
+            CABGameType = null;
             Offsets.Clear();
             BaseFolder = string.Empty;
             assetsManager.SpecifyUnityVersion = string.Empty;
@@ -67,6 +69,13 @@ namespace AnimeStudio
         {
             Offsets.Clear();
             Logger.Verbose("Cleared cached offsets");
+        }
+
+        public static string[] GetCABSources(string root = null)
+        {
+            if (!string.IsNullOrEmpty(root)) BaseFolder = Path.GetFullPath(root);
+            return CABMap.Values.Select(e => Path.GetFullPath(Path.Combine(BaseFolder, e.Path)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
         public static bool TryGet(string path, out long[] offsets)
@@ -212,6 +221,13 @@ namespace AnimeStudio
             {
                 var file = filesList[i];
                 var processedViaCallback = false;
+                if (VideoFileFormats.IsVideoPath(file) || AudioFileFormats.IsAudioPath(file))
+                {
+                    process(file);
+                    Logger.Info($"[{i + 1}/{filesList.Count}] Indexed media {Path.GetFileName(file)}");
+                    Progress.Report(i + 1, filesList.Count);
+                    continue;
+                }
 
                 assetsManager.AfterBundleLoaded = () =>
                 {
@@ -331,7 +347,7 @@ namespace AnimeStudio
             }
         }
 
-        public static bool LoadCABMapInternal(string mapName)
+        public static bool LoadCABMapInternal(string mapName, GameType? game = null)
         {
             Logger.Info($"Loading {mapName}...");
             try
@@ -340,6 +356,7 @@ namespace AnimeStudio
                 using var fs = File.OpenRead(Path.Combine(MapName, $"{mapName}.bin"));
                 using var reader = new BinaryReader(fs);
                 ParseCABMap(reader);
+                CABGameType = game;
                 Logger.Verbose($"Initialized CABMap with {CABMap.Count} entries");
                 Logger.Info($"Loaded {mapName} !!");
             }
@@ -352,7 +369,7 @@ namespace AnimeStudio
             return true;
         }
 
-        public static bool LoadCABMap(string path)
+        public static bool LoadCABMap(string path, GameType? game = null)
         {
             var mapName = Path.GetFileNameWithoutExtension(path);
             Logger.Info($"Loading {mapName}...");
@@ -362,6 +379,7 @@ namespace AnimeStudio
                 using var fs = File.OpenRead(path);
                 using var reader = new BinaryReader(fs);
                 ParseCABMap(reader);
+                CABGameType = game;
                 Logger.Verbose($"Initialized CABMap with {CABMap.Count} entries");
                 Logger.Info($"Loaded {mapName} !!");
             }
@@ -546,23 +564,40 @@ namespace AnimeStudio
             }
         }
 
-        private static void BuildAssetMap(string file, List<AssetEntry> assets, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null)
+        internal static void ReadCatalogEntries(AssetsManager manager, string file, List<AssetEntry> entries, bool includeHidden, CancellationToken cancellationToken)
         {
+            BuildAssetMap(file, entries, manager: manager, minimal: !includeHidden,
+                computeHashes: false, cancellationToken: cancellationToken);
+            UpdateContainers(entries, manager.Game);
+        }
+
+        private static void BuildAssetMap(string file, List<AssetEntry> assets, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null,
+            AssetsManager manager = null, bool? minimal = null, bool computeHashes = true, CancellationToken cancellationToken = default)
+        {
+            if (AudioFileFormats.ExternalMapEntry(file) is { } media)
+            {
+                if ((typeFilters.IsNullOrEmpty() || typeFilters.Contains(media.Type))
+                    && (nameFilters.IsNullOrEmpty() || nameFilters.Any(f => f.IsMatch(media.Name)))
+                    && (containerFilters.IsNullOrEmpty() || containerFilters.Any(f => f.IsMatch(media.Container)))) assets.Add(media);
+                return;
+            }
+            manager ??= assetsManager;
+            if (ReferenceEquals(manager, assetsManager))
+                cancellationToken = tokenSource.Token;
             var matches = new List<AssetEntry>();
             var containers = new List<(PPtr<Object>, string)>();
             var mihoyoBinDataNames = new List<(PPtr<Object>, string)>();
             var objectAssetItemDic = new Dictionary<Object, AssetEntry>();
             var animators = new List<(PPtr<Object>, AssetEntry)>();
-            foreach (var assetsFile in assetsManager.assetsFileList)
+            foreach (var assetsFile in manager.assetsFileList)
             {
                 foreach (var objInfo in assetsFile.m_Objects)
                 {
-                    if (tokenSource.IsCancellationRequested)
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        Logger.Info("Building AssetMap has been cancelled !!");
-                        return;
+                        cancellationToken.ThrowIfCancellationRequested();
                     }
-                    var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objInfo, assetsManager.Game);
+                    var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objInfo, manager.Game);
                     var obj = new Object(objectReader);
                     // Keep a stable reference for hashing — some branches below set obj = null
                     // (AssetBundle / IndexObject) while the entry may still be exportable.
@@ -573,7 +608,9 @@ namespace AnimeStudio
                         PathID = objectReader.m_PathID,
                         Type = objectReader.type,
                         Container = "",
-                        Offset = assetsFile.offset
+                        Offset = assetsFile.offset,
+                        SerializedFileName = assetsFile.fileName,
+                        SerializedSize = objInfo.byteSize
                     };
 
                     var exportable = false;
@@ -672,7 +709,7 @@ namespace AnimeStudio
                                 break;
                             default:
                                 asset.Name = objectReader.type.ToString();
-                                exportable = !Minimal;
+                                exportable = !(minimal ?? Minimal);
                                 break;
                         }
                     }
@@ -698,9 +735,10 @@ namespace AnimeStudio
                         // shaders/meshes): streaming hash is correct but pointless for map
                         // identity when the raw payload dwarfs the rest of the entry.
                         const uint largeHashSkip = 16u * 1024 * 1024;
-                        asset.Hash = hashSource.byteSize >= largeHashSkip
-                            ? $"size:{hashSource.byteSize:x}"
-                            : hashSource.GetHash();
+                        asset.Hash = !computeHashes ? string.Empty
+                            : hashSource.byteSize >= largeHashSkip
+                                ? $"size:{hashSource.byteSize:x}"
+                                : hashSource.GetHash();
                         matches.Add(asset);
                     }
                 }

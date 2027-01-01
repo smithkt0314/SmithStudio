@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>SmithStudio</AssemblyName>
+    <Product>SmithStudio</Product>
+    <Title>SmithStudio Asset Hub</Title>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>../AnimeStudio.GUI/Resources/as.ico</ApplicationIcon>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../AnimeStudio.Yuna/AnimeStudio.Yuna.csproj" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="AnimeStudio.HubChecks" /></ItemGroup>
+</Project>

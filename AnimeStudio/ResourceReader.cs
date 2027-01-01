@@ -1,5 +1,8 @@
 ﻿using System.IO;
 
+using System.Buffers;
+using System.Threading;
+
 namespace AnimeStudio
 {
     public class ResourceReader
@@ -35,6 +38,13 @@ namespace AnimeStudio
             {
                 var resourceFileName = Path.GetFileName(path);
                 if (assetsFile.assetsManager.resourceFileReaders.TryGetValue(resourceFileName, out reader))
+                {
+                    needSearch = false;
+                    return reader;
+                }
+                var manager = assetsFile.assetsManager;
+                if (manager.LazyLoadObjects && manager.LoadDependency?.Invoke(resourceFileName) == true
+                    && manager.resourceFileReaders.TryGetValue(resourceFileName, out reader))
                 {
                     needSearch = false;
                     return reader;
@@ -80,11 +90,32 @@ namespace AnimeStudio
 
         public void WriteData(string path)
         {
-            var binaryReader = GetReader();
-            binaryReader.BaseStream.Position = offset;
-            using (var writer = File.OpenWrite(path))
+            using var writer = File.Create(path);
+            CopyTo(writer);
+        }
+
+        public void CopyTo(Stream destination, CancellationToken token = default)
+        {
+            var source = GetReader().BaseStream;
+            var original = source.Position;
+            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            try
             {
-                binaryReader.BaseStream.CopyTo(writer, size);
+                source.Position = offset;
+                var remaining = size;
+                while (remaining > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var read = source.Read(buffer, 0, (int)System.Math.Min(remaining, buffer.Length));
+                    if (read == 0) throw new EndOfStreamException("Resource data is truncated.");
+                    destination.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+            finally
+            {
+                try { if (source.CanSeek) source.Position = original; }
+                finally { ArrayPool<byte>.Shared.Return(buffer); }
             }
         }
     }

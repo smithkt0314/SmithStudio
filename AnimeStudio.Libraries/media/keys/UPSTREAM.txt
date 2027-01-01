@@ -1,0 +1,12 @@
+Source: https://github.com/Furina1027/hoyo-files/blob/3ca31e68739b0fe92d6276fd01466d01250ee27c/pkg_version/usm/hkrpg_keys.json
+Snapshot revision: 3ca31e68739b0fe92d6276fd01466d01250ee27c
+Public per-file Star Rail USM key data only; no upstream program source included. Candidates must pass local frame verification. Snapshot date: 2026-10-31.
+AES layout reference (independent .NET implementation): https://github.com/Furina1027/hoyo-files/blob/3ca31e68739b0fe92d6276fd01466d01250ee27c/server/refresh.mjs
+The bundled data includes both mask-key strings and separate AES-video/audio-key objects. Nonces are read from the current source file, not from the key table.
+
+ZZZ per-file and relative-path USM key data:
+https://github.com/Furina1027/hoyo-files/blob/184ba8b62c0d92249466bd67412dec25b8c79f13/pkg_version/usm/nap_keys.json
+https://github.com/Furina1027/hoyo-files/blob/184ba8b62c0d92249466bd67412dec25b8c79f13/pkg_version/usm/nap_keys_by_path.json
+Snapshot date: 2026-11-29. Public key data only; no upstream program source included.
+Path overrides take precedence because distinct ZZZ videos can have identical basenames.
+Validated locally against ActivityNewMecha_MoveTutorial1.usm (102 VP9 frames, no rejected data).

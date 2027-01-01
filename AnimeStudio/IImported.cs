@@ -195,6 +195,7 @@ namespace AnimeStudio
 
     public class ImportedMaterial
     {
+        public PreviewMaterial Preview { get; set; }
         public string Name { get; set; }
         public Color Diffuse { get; set; }
         public Color Ambient { get; set; }
@@ -231,6 +232,7 @@ namespace AnimeStudio
         public string Name { get; set; }
         public float SampleRate { get; set; }
         public List<ImportedAnimationKeyframedTrack> TrackList { get; set; }
+        public string PreviewUnsupportedReason { get; set; }
 
         public ImportedAnimationKeyframedTrack FindTrack(string path, string attribute = null)
         {
@@ -289,6 +291,7 @@ namespace AnimeStudio
     public class ImportedMorphChannel
     {
         public string Name { get; set; }
+        public float DefaultWeight { get; set; }
         public List<ImportedMorphKeyframe> KeyframeList { get; set; }
     }
 

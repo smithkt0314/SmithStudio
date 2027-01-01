@@ -90,6 +90,7 @@ namespace AnimeStudio
 
             Games.Add(index++, new UnityCNGame(GameType.UnityCNCustomKey, new("UnityCN Custom Key", ""), GameCategory.Unity));
             Games.Add(index++, new Game(GameType.AFKJourney, "AFK Journey"));
+            Games.Add(index++, new Game(GameType.YiRenZhiXia, "YiRenZhiXia (异人之下)"));
         }
         public static Game GetGameByType(GameType gameType) => Games.FirstOrDefault(x => x.Value.Type == gameType).Value;
         public static Game GetGame(GameType gameType) => GetGameByType(gameType);
@@ -264,6 +265,7 @@ namespace AnimeStudio
         RewindingCadence,
         AzurPromiliaCBT2,
         AFKJourney,
+        YiRenZhiXia,
     }
 
 

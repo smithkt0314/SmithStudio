@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using AnimeStudio.PInvoke;
@@ -116,6 +116,14 @@ namespace ACLLibs
 
         public static void DecompressTracksV2(byte[] transform_data, byte[] scalar_data, byte[] db, byte[] db_bulk_data, out float[] values, out float[] times)
         {
+            try
+            {
+                if (GetDecompressAbiVersionZZZV2() != 2) throw new InvalidDataException("ZZZ ACL decoder ABI mismatch. Use the DLL bundled with this build.");
+            }
+            catch (EntryPointNotFoundException error)
+            {
+                throw new InvalidDataException("ZZZ ACL decoder is outdated. Replace AnimeStudio.ACL.ZZZV2.dll with the DLL bundled with this build.", error);
+            }
             var decompressedClip = new DecompressedClip();
             var transformPtr = AlignAndCopyData(transform_data, out var transformAllocation);
             var scalarPtr = AlignAndCopyData(scalar_data, out var scalarAllocation);
@@ -254,6 +262,8 @@ namespace ACLLibs
         private static extern void DecompressTracksZZZV2(nint transform_tracks, int transform_size,
             nint scalar_tracks, int scalar_size, nint database, int database_size,
             nint bulk_data, int bulk_size, ref DecompressedClip decompressedClip);
+        [DllImport(DLL_NAME_ZZZ_V2, CallingConvention = CallingConvention.Cdecl, EntryPoint = "GetDecompressAbiVersion")]
+        private static extern int GetDecompressAbiVersionZZZV2();
         [DllImport(DLL_NAME_ZZZ_V2, CallingConvention = CallingConvention.Cdecl, EntryPoint = "GetLastDecompressError")]
         private static extern nint GetLastDecompressErrorZZZV2();
         [DllImport(DLL_NAME_ZZZ_V2, CallingConvention = CallingConvention.Cdecl, EntryPoint = "Dispose")]

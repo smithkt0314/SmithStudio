@@ -564,6 +564,7 @@ namespace AnimeStudio.GUI
             // scaleFactor
             // 
             scaleFactor.DecimalPlaces = 2;
+            scaleFactor.Minimum = 0.01m;
             scaleFactor.Increment = new decimal(new int[] { 1, 0, 0, 131072 });
             scaleFactor.Location = new System.Drawing.Point(189, 403);
             scaleFactor.Margin = new Padding(7, 9, 7, 9);
@@ -581,7 +582,7 @@ namespace AnimeStudio.GUI
             label5.Name = "label5";
             label5.Size = new System.Drawing.Size(133, 32);
             label5.TabIndex = 19;
-            label5.Text = "ScaleFactor";
+            label5.Text = "Scale (1 = meters)";
             // 
             // fbxFormat
             // 

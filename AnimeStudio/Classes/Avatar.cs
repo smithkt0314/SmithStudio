@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
 
+using System.IO;
+
 namespace AnimeStudio
 {
     public class Node
@@ -282,10 +284,8 @@ namespace AnimeStudio
                 m_RootMotionSkeletonIndexArray = reader.ReadInt32Array();
             }
 
-            if (isZZZ)
-            {
-                m_UseNextLevelForRootMotionSkeleton = reader.ReadBoolean();
-            }
+            // Optional ZZZ root-motion flags are resolved with the following
+            // TOS/HumanDescription, since one Unity version uses both layouts.
         }
     }
 
@@ -359,12 +359,16 @@ namespace AnimeStudio
         public HumanDescription(ObjectReader reader)
         {
             int numHumans = reader.ReadInt32();
+            if (numHumans < 0 || numHumans > reader.BytesLeft() / 52)
+                throw new InvalidDataException("Avatar human-bone count exceeds the object boundary.");
             m_Human = new List<HumanBone>(numHumans);
             for (int i = 0; i < numHumans; i++)
             {
                 m_Human.Add(new HumanBone(reader));
             }
             int numSkeleton = reader.ReadInt32();
+            if (numSkeleton < 0 || numSkeleton > reader.BytesLeft() / 48)
+                throw new InvalidDataException("Avatar skeleton-bone count exceeds the object boundary.");
             m_Skeleton = new List<SkeletonBone>(numSkeleton);
             for (int i = 0; i < numSkeleton; i++)
             {
@@ -397,6 +401,7 @@ namespace AnimeStudio
         public HumanDescription m_HumanDescription;
 
         public bool IsZZZ { get; }
+        public bool HasRootMotionSkeletonFlag { get; private set; }
 
         public Avatar(ObjectReader reader) : base(reader)
         {
@@ -410,11 +415,37 @@ namespace AnimeStudio
             // tested with multiple games, both hoyo and base unity and this align doesnt mess anything up....
             reader.AlignStream();
 
+            long tailStart = reader.Position;
+            try { ReadTail(reader); }
+            catch (System.Exception error) when (IsZZZ && error is (EndOfStreamException or InvalidDataException))
+            {
+                // Live ZZZ contains both layouts with the same Unity version.
+                // Retry only a canonical bool plus alignment, and require the
+                // entire TOS/HumanDescription to validate in either layout.
+                reader.Position = tailStart;
+                uint flag = reader.ReadUInt32();
+                if (flag > 1) throw;
+                ReadTail(reader);
+                HasRootMotionSkeletonFlag = true;
+                m_Avatar.m_UseNextLevelForRootMotionSkeleton = flag != 0;
+            }
+        }
+
+        private void ReadTail(ObjectReader reader)
+        {
             int numTOS = reader.ReadInt32();
+            if (numTOS < 0 || numTOS > reader.BytesLeft() / 8)
+                throw new InvalidDataException("Avatar bone-path table count exceeds the object boundary.");
             m_TOS = new Dictionary<uint, string>();
             for (int i = 0; i < numTOS; i++)
             {
-                m_TOS.Add(reader.ReadUInt32(), reader.ReadAlignedString());
+                uint hash = reader.ReadUInt32();
+                int length = reader.ReadInt32();
+                if (length < 0 || length > reader.BytesLeft())
+                    throw new InvalidDataException("Avatar bone-path string exceeds the object boundary.");
+                reader.Position -= 4;
+                if (!m_TOS.TryAdd(hash, reader.ReadAlignedString()))
+                    throw new InvalidDataException("Avatar bone-path table contains duplicate hashes.");
             }
 
             // finally implemented the humandescription, not particularly useful but hey one step closer to being able to export to unity ready files
@@ -422,6 +453,8 @@ namespace AnimeStudio
             {
                 m_HumanDescription = new HumanDescription(reader);
             }
+            if (IsZZZ && reader.BytesLeft() != 0)
+                throw new InvalidDataException("ZZZ Avatar tail does not end at the object boundary.");
         }
 
         public string FindBonePath(uint hash)

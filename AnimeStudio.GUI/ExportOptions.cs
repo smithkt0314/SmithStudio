@@ -18,6 +18,7 @@ namespace AnimeStudio.GUI
         public ExportOptions()
         {
             InitializeComponent();
+            StudioUi.Apply(this);
             assetGroupOptions.SelectedIndex = Properties.Settings.Default.assetGroupOption;
             restoreExtensionName.Checked = Properties.Settings.Default.restoreExtensionName;
             converttexture.Checked = Properties.Settings.Default.convertTexture;
@@ -42,7 +43,7 @@ namespace AnimeStudio.GUI
             exportBlendShape.Checked = Properties.Settings.Default.exportBlendShape;
             castToBone.Checked = Properties.Settings.Default.castToBone;
             boneSize.Value = Properties.Settings.Default.boneSize;
-            scaleFactor.Value = Properties.Settings.Default.scaleFactor;
+            scaleFactor.Value = Math.Clamp(Properties.Settings.Default.scaleFactor, scaleFactor.Minimum, scaleFactor.Maximum);
             fbxVersion.SelectedIndex = Properties.Settings.Default.fbxVersion;
             fbxFormat.SelectedIndex = Properties.Settings.Default.fbxFormat;
             collectAnimations.Checked = Properties.Settings.Default.collectAnimations;

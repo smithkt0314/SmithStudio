@@ -664,7 +664,8 @@ namespace AnimeStudio.GUI
             return typeMap;
         }
 
-        public static Task ExportAssets(string savePath, List<AssetItem> toExportAssets, ExportType exportType, bool openAfterExport)
+        public static Task ExportAssets(string savePath, List<AssetItem> toExportAssets, ExportType exportType, bool openAfterExport,
+            CancellationToken cancellationToken = default)
         {
             return Task.Run(() =>
             {
@@ -676,6 +677,7 @@ namespace AnimeStudio.GUI
                 Progress.Reset();
                 foreach (var asset in toExportAssets)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string exportPath;
                     switch ((AssetGroupOption)Properties.Settings.Default.assetGroupOption)
                     {
@@ -716,7 +718,7 @@ namespace AnimeStudio.GUI
                     {
                         if (asset.IsVirtual)
                         {
-                            if (ExportVirtualAsset(asset, exportPath, exportType))
+                            if (ExportVirtualAsset(asset, exportPath, exportType, cancellationToken))
                             {
                                 exportedCount++;
                             }
@@ -739,7 +741,7 @@ namespace AnimeStudio.GUI
                                 }
                                 break;
                             case ExportType.Convert:
-                                if (ExportConvertFile(asset, exportPath))
+                                if (ExportConvertFile(asset, exportPath, cancellationToken))
                                 {
                                     exportedCount++;
                                 }
@@ -752,6 +754,7 @@ namespace AnimeStudio.GUI
                                 break;
                         }
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                     catch (Exception ex)
                     {
                         Logger.Error($"Export {asset.Type}:{asset.Text} error\r\n{ex.Message}\r\n{ex.StackTrace}");

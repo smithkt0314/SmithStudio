@@ -27,6 +27,9 @@
   </Folder>
   <Project Path="AnimeStudio.CLI/AnimeStudio.CLI.csproj" />
   <Project Path="AnimeStudio.GUI/AnimeStudio.GUI.csproj" />
+  <Project Path="AnimeStudio.Hub/AnimeStudio.Hub.csproj" />
+  <Project Path="AnimeStudio.Yuna/AnimeStudio.Yuna.csproj" />
+  <Project Path="AnimeStudio.Spine38/AnimeStudio.Spine38.csproj" />
   <Project Path="AnimeStudio.Utility/AnimeStudio.Utility.csproj" />
   <Project Path="AnimeStudio/AnimeStudio.csproj" />
 </Solution>

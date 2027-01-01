@@ -1356,7 +1356,7 @@ namespace AnimeStudio.GUI
             // glControl
             // 
             glControl.API = OpenTK.Windowing.Common.ContextAPI.OpenGL;
-            glControl.APIVersion = new Version(3, 3, 0, 0);
+            glControl.APIVersion = new Version(4, 3, 0, 0);
             glControl.BackColor = System.Drawing.SystemColors.ControlDarkDark;
             glControl.Dock = System.Windows.Forms.DockStyle.Fill;
             glControl.Flags = OpenTK.Windowing.Common.ContextFlags.Default;
@@ -1370,6 +1370,7 @@ namespace AnimeStudio.GUI
             glControl.Visible = false;
             glControl.Load += glControl_Load;
             glControl.Paint += glControl_Paint;
+            glControl.Resize += preview_Resize;
             glControl.MouseDown += glControl_MouseDown;
             glControl.MouseMove += glControl_MouseMove;
             glControl.MouseUp += glControl_MouseUp;
@@ -1531,7 +1532,7 @@ namespace AnimeStudio.GUI
             MinimumSize = new System.Drawing.Size(620, 372);
             Name = "MainForm";
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            Text = "AnimeStudio.GUI";
+            Text = "SmithStudio";
             DragDrop += MainForm_DragDrop;
             DragEnter += MainForm_DragEnter;
             KeyDown += AnimeStudioForm_KeyDown;

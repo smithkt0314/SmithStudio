@@ -137,6 +137,9 @@ namespace AnimeStudio
 
         public PPtr<Shader> m_Shader;
         public UnityPropertySheet m_SavedProperties;
+        public string[] ShaderKeywords = Array.Empty<string>();
+        public int CustomRenderQueue = -1;
+        public Dictionary<string, string> StringTags = new();
 
         public Material(ObjectReader reader) : base(reader)
         {
@@ -144,7 +147,7 @@ namespace AnimeStudio
 
             if (version[0] == 4 && version[1] >= 1) //4.x
             {
-                var m_ShaderKeywords = reader.ReadStringArray();
+                ShaderKeywords = reader.ReadStringArray();
             }
 
             if (reader.Game.Type.IsRewindingCadence())
@@ -154,12 +157,12 @@ namespace AnimeStudio
 
             if (version[0] > 2021 || (version[0] == 2021 && version[1] >= 3)) //2021.3 and up
             {
-                var m_ValidKeywords = reader.ReadStringArray();
+                ShaderKeywords = reader.ReadStringArray();
                 var m_InvalidKeywords = reader.ReadStringArray();
             }
             else if (version[0] >= 5) //5.0 ~ 2021.2
             {
-                var m_ShaderKeywords = reader.ReadAlignedString();
+                ShaderKeywords = reader.ReadAlignedString().Split(' ', StringSplitOptions.RemoveEmptyEntries);
             }
 
             if (version[0] >= 5) //5.0 and up
@@ -177,7 +180,7 @@ namespace AnimeStudio
 
             if (version[0] > 4 || (version[0] == 4 && version[1] >= 3)) //4.3 and up
             {
-                var m_CustomRenderQueue = reader.ReadInt32();
+                CustomRenderQueue = reader.ReadInt32();
             }
 
             if (reader.Game.Type.IsRewindingCadence())
@@ -197,6 +200,7 @@ namespace AnimeStudio
                 {
                     var first = reader.ReadAlignedString();
                     var second = reader.ReadAlignedString();
+                    StringTags[first] = second;
                 }
             }
 

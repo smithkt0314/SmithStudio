@@ -188,6 +188,7 @@ namespace AnimeStudio.GUI
                 Source = entry.Source,
                 Type = entry.Type,
                 Name = entry.Name,
+                Container = entry.Container,
                 PathID = entry.PathID,
                 Offset = entry.Offset
             })
@@ -206,8 +207,7 @@ namespace AnimeStudio.GUI
             {
                 Logger.Info("Loading...");
                 bringMainToFront();
-                _parent.Invoke(() => _parent.updateGame(ResourceMap.GetGameType()));
-                _parent.Invoke(() => _parent.LoadPaths(files, filePaths.ToArray()));
+                _parent.LoadMapSelection(files.ToArray(), ResourceMap.GetGameType());
             }
         }
         private async void exportSelected_Click(object sender, EventArgs e)
@@ -218,31 +218,10 @@ namespace AnimeStudio.GUI
                 var entries = assetDataGridView.SelectedRows.Cast<DataGridViewRow>().Select(x => _assetEntries[x.Index]).ToArray();
 
                 bringMainToFront();
-                _parent.Invoke(_parent.ResetForm);
-
-                var statusStripUpdate = StatusStripUpdate;
-                assetsManager.Game = Studio.Game;
-                StatusStripUpdate = Logger.Info;
-
-                var files = new List<string>(entries.Select(x => x.Source).ToHashSet());
-                await Task.Run(async () =>
-                {
-                    for (int i = 0; i < files.Count; i++)
-                    {
-                        var toExportAssets = new List<AssetItem>();
-
-                        var file = files[i];
-                        assetsManager.LoadFiles(file);
-                        if (assetsManager.assetsFileList.Count > 0)
-                        {
-                            BuildAssetData(toExportAssets, entries);
-                            await ExportAssets(saveFolderDialog.Folder, toExportAssets, ExportType.Convert, i == files.Count - 1);
-                        }
-                        toExportAssets.Clear();
-                        assetsManager.Clear();
-                    }
-                });
-                StatusStripUpdate = statusStripUpdate;
+                exportSelected.Enabled = loadSelected.Enabled = false;
+                try { await _parent.ExportMapEntries(entries, ResourceMap.GetGameType(), saveFolderDialog.Folder); }
+                catch (Exception error) { Logger.Error(error.ToString()); }
+                finally { updateButtons(); }
             }
         }
         private void BuildAssetData(List<AssetItem> exportableAssets, AssetEntry[] entries)

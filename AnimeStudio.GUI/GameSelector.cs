@@ -1,113 +1,140 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
+using System;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace AnimeStudio.GUI
 {
     partial class GameSelector : Form
     {
-        #region Games
-        static readonly List<GameType[]> HoyoGames = new List<GameType[]>
+        private sealed record Profile(string Name, GameCategory Category, Game[] Variants)
         {
-            new[] { GameType.GI, GameType.GI_Pack, GameType.GI_CB1, GameType.GI_CB2, GameType.GI_CB3, GameType.GI_CB3Pre },
-            new[] { GameType.BH3, GameType.BH3Pre, GameType.BH3PrePre },
-            new[] { GameType.SR, GameType.SR_CB2 },
-            new[] { GameType.ZZZ, GameType.ZZZ_CB1, GameType.ZZZ_CB2 },
-            new[] { GameType.HNA_CB1 },
-            new[] { GameType.HYG_CB1 },
-            new[] { GameType.TOT },
-        };
+            public override string ToString() => Name;
+        }
 
-        static readonly Game[] UnityGames = GameManager.GetGames().Where(x => x.Category == GameCategory.Unity).ToArray();
-
-        static readonly Game[] OtherGames = GameManager.GetGames().Where(x => x.Category == GameCategory.Other).OrderBy(g => g.DisplayName).ToArray();
-        #endregion
-
-        private Game selectedGame = GameManager.GetGame(0);
         private readonly MainForm _parent;
+        private readonly Profile[] profiles;
+        private Game selectedGame;
+        private Game preferredGame;
+        private bool refreshing;
 
         public GameSelector(MainForm parent)
         {
-            InitializeComponent();
             _parent = parent;
+            // Read fresh profiles: editing UnityCN keys can rebuild GameManager during this run.
+            profiles = GameProfileCatalog.GetProfiles().Select(p => new Profile(p.Name, Enum.Parse<GameCategory>(p.Category),
+                p.Variants.Select(v => GameProfileCatalog.Resolve(v.Type, v.DisplayName)).Where(g => g != null).ToArray())).ToArray();
+            selectedGame = Studio.Game;
+            InitializeComponent();
+            gameTypeCombo.SelectedIndex = 0;
+            customKeyText.Text = selectedGame is UnityCNGame custom && custom.Type == GameType.UnityCNCustomKey
+                ? custom.Key.Key : Properties.Settings.Default.lastUnityCNKey;
         }
 
-        private void gameTypeCombo_SelectedIndexChanged(object sender, EventArgs e)
+        private void gameTypeCombo_SelectedIndexChanged(object sender, EventArgs e) => RefreshGames();
+
+        private static bool SameGame(Game a, Game b) => a != null && b != null && a.Type == b.Type && a.DisplayName == b.DisplayName;
+
+        private void RefreshGames()
         {
-            gameCombo.Items.Clear();
-            hoyoCombo.Enabled = false;
-            hoyoCombo.Items.Clear();
-
-            customKeyText.Enabled = false;
-            customKeyText.Text = "";
-
-            switch (gameTypeCombo.SelectedIndex)
+            if (refreshing) return;
+            var previous = selectedGame ?? preferredGame;
+            var search = searchText.Text.Trim();
+            var category = gameTypeCombo.SelectedIndex switch
+            { 1 => GameCategory.Hoyo, 2 => GameCategory.Other, 3 => GameCategory.Unity, _ => (GameCategory?)null };
+            var matches = profiles.Where(p => (!category.HasValue || p.Category == category)
+                && (p.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                    || p.Variants.Any(g => g.DisplayName.Contains(search, StringComparison.CurrentCultureIgnoreCase)))).ToArray();
+            refreshing = true;
+            gameCombo.BeginUpdate();
+            try
             {
-                case 0:
-                    gameCombo.Items.AddRange(["Genshin Impact", "Honkai Impact 3rd", "Honkai: Star Rail", "Zenless Zone Zero", "Nexus Anima", "Petit Planet", "Tears of Themis"]);
-                    break;
-                case 1:
-                    gameCombo.Items.AddRange(OtherGames.Select(g => g.DisplayName).ToArray());
-                    break;
-                case 2:
-                    gameCombo.Items.AddRange(UnityGames.Select(x => x.DisplayName).ToArray());
-                    break;
-            };
-
-            gameCombo.Enabled = true;
+                gameCombo.Items.Clear(); gameCombo.Items.AddRange(matches);
+                var index = Array.FindIndex(matches, p => p.Variants.Any(g => SameGame(g, previous)));
+                // A single search result is unambiguous; otherwise require an explicit selection.
+                gameCombo.SelectedIndex = index >= 0 ? index : matches.Length == 1 ? 0 : -1;
+                gameCombo.Enabled = matches.Length > 0;
+                resultLabel.Text = matches.Length == 0 ? "No profiles found. Try another name or category."
+                    : $"{matches.Length} {(matches.Length == 1 ? "profile" : "profiles")} · Type in the list to jump to a name.";
+            }
+            finally { gameCombo.EndUpdate(); refreshing = false; }
+            SelectProfile(previous);
         }
 
         private void gameCombo_SelectedIndexChanged(object sender, EventArgs e)
         {
-            customKeyText.Enabled = false;
-            customKeyText.Text = "";
+            if (!refreshing) SelectProfile(selectedGame);
+        }
 
-            switch (gameTypeCombo.SelectedIndex)
+        private void SelectProfile(Game previous)
+        {
+            refreshing = true;
+            try
             {
-                case 0:
-                    hoyoCombo.Items.Clear();
-                    hoyoCombo.Items.AddRange(HoyoGames[gameCombo.SelectedIndex].Select(x => GameManager.GetGame(x).DisplayName).ToArray());
-                    hoyoCombo.SelectedIndex = 0;
-                    hoyoCombo.Enabled = true;
-                    break;
-                case 1:
-                    selectedGame = OtherGames[gameCombo.SelectedIndex];
-                    break;
-                case 2:
-                    selectedGame = UnityGames[gameCombo.SelectedIndex];
-                    if (selectedGame.Type == GameType.UnityCNCustomKey)
-                    {
-                        customKeyText.Enabled = true;
-                        customKeyText.Text = Properties.Settings.Default.lastUnityCNKey;
-                    }
-                    break;
+                hoyoCombo.Items.Clear();
+                var profile = gameCombo.SelectedItem as Profile;
+                selectedGame = null;
+                versionPanel.Visible = profile?.Variants.Length > 1;
+                if (profile != null)
+                {
+                    hoyoCombo.DisplayMember = nameof(Game.DisplayName);
+                    hoyoCombo.Items.AddRange(profile.Variants);
+                    var index = Array.FindIndex(profile.Variants, g => SameGame(g, previous));
+                    hoyoCombo.SelectedIndex = Math.Max(0, index);
+                    selectedGame = profile.Variants[hoyoCombo.SelectedIndex];
+                }
             }
+            finally { refreshing = false; }
+            UpdateSelection();
         }
 
         private void hoyoCombo_SelectedIndexChanged(object sender, EventArgs e)
         {
-            selectedGame = GameManager.GetGame(HoyoGames[gameCombo.SelectedIndex][hoyoCombo.SelectedIndex]);
+            if (refreshing) return;
+            selectedGame = hoyoCombo.SelectedItem as Game;
+            UpdateSelection();
         }
+
+        private void UpdateSelection()
+        {
+            var custom = selectedGame?.Type == GameType.UnityCNCustomKey;
+            keyPanel.Visible = custom;
+            var key = customKeyText.Text.Trim();
+            var validKey = key.Length is 32 or 48 or 64 && key.All(Uri.IsHexDigit);
+            confirmBtn.Enabled = selectedGame != null && (!custom || validKey);
+            var isCurrent = SameGame(selectedGame, Studio.Game);
+            if (selectedGame is UnityCNGame candidate)
+                isCurrent &= Studio.Game is UnityCNGame current && current.Key.Key == (custom ? key : candidate.Key.Key);
+            var profile = gameCombo.SelectedItem as Profile;
+            selectionTitle.Text = selectedGame == null ? "Select a game profile to continue"
+                : profile.Category == GameCategory.Hoyo ? $"{profile.Name} · {selectedGame.DisplayName}" : selectedGame.DisplayName;
+            selectionHint.Text = selectedGame == null ? "Search by name, or narrow the list with a category."
+                : isCurrent ? "Current profile. Confirming keeps your workspace open."
+                : "Changing profiles clears the current workspace before the next import.";
+            keyHint.Text = key.Length == 0 || validKey ? "Hexadecimal key · 32, 48 or 64 characters (0–9, A–F)."
+                : "Use 32, 48 or 64 hexadecimal characters (0–9, A–F).";
+            keyHint.ForeColor = key.Length == 0 || validKey ? StudioUi.Muted : System.Drawing.Color.IndianRed;
+            if (selectedGame != null) preferredGame = selectedGame;
+        }
+
+        internal static string Describe(Game game) => GameProfileCatalog.Describe(game);
 
         private void confirmBtn_Click(object sender, EventArgs e)
         {
-            if (selectedGame.DisplayName == "UnityCN Custom Key")
+            UpdateSelection();
+            if (!confirmBtn.Enabled) return;
+            var changed = !SameGame(selectedGame, Studio.Game);
+            if (selectedGame is UnityCNGame candidate)
+                changed |= Studio.Game is not UnityCNGame current || candidate.Key.Key != current.Key.Key;
+            if (selectedGame.Type == GameType.UnityCNCustomKey && selectedGame is UnityCNGame unityCNGame)
             {
-                if (selectedGame is UnityCNGame unityCNGame)
-                {
-                    unityCNGame.Key.Key = customKeyText.Text;
-                    Properties.Settings.Default.lastUnityCNKey = customKeyText.Text;
-                    Properties.Settings.Default.Save();
-                }
+                changed |= Studio.Game is not UnityCNGame active || active.Key.Key != customKeyText.Text.Trim();
+                unityCNGame.Key.Key = customKeyText.Text.Trim();
+                Properties.Settings.Default.lastUnityCNKey = unityCNGame.Key.Key;
+                Properties.Settings.Default.Save();
             }
-            _parent.updateGame(selectedGame);
-            this.Close();
+            if (changed) _parent.updateGame(selectedGame);
+            DialogResult = DialogResult.OK;
+            Close();
         }
     }
 }

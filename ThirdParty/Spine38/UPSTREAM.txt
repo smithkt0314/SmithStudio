@@ -1,0 +1,8 @@
+Official Spine C# 3.8 runtime
+https://github.com/EsotericSoftware/spine-runtimes
+Revision: 8b4844bd4b193ba9e54487ed397a777993cbad56
+Source: spine-csharp/src (Skin.cs: qualify Spine.Collections.OrderedDictionary for .NET 10 compatibility)
+See LICENSE for Spine Runtimes licensing terms.
+Yuna loads converted JSON. Unity/Unreal previews also use the SkeletonBinary reader.
+Local changes: Skin.cs dictionary qualification; SkeletonBinary.cs uses ReadExactly for fixed-width values.
+Original source notices are retained.

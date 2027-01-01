@@ -1,0 +1,3 @@
+Source: C:\P4\Tool\CriCodecs
+Revision: 8a352b6e13285f75d80ca3c07c5da5fe222acafe
+Upstream HCA and USM recovery/crypto/parser sources. Staged MSVC 19.44 compatibility edits: numeric helpers consteval T to constexpr T; USM flat_map/flat_set to ordered map/set; is_video_chunk and float_to_pcm16 constexpr to inline. Algorithms unchanged. Original checkout untouched. Bridge/build source: AnimeStudio.CriCodecs/.

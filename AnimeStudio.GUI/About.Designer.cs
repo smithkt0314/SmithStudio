@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.IO;
 
 namespace AnimeStudio.GUI
@@ -523,7 +523,7 @@ namespace AnimeStudio.GUI
             productNamelabel.Name = "productNamelabel";
             productNamelabel.Size = new Size(277, 47);
             productNamelabel.TabIndex = 1;
-            productNamelabel.Text = "AnimeStudio";
+            productNamelabel.Text = "SmithStudio";
             productNamelabel.TextAlign = ContentAlignment.MiddleCenter;
             // 
             // label7
@@ -663,7 +663,7 @@ namespace AnimeStudio.GUI
             productTitleLabel.Name = "productTitleLabel";
             productTitleLabel.Size = new Size(832, 75);
             productTitleLabel.TabIndex = 1;
-            productTitleLabel.Text = "AnimeStudio";
+            productTitleLabel.Text = "SmithStudio";
             productTitleLabel.TextAlign = ContentAlignment.MiddleCenter;
             // 
             // CloseButton

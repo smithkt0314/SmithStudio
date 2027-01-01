@@ -38,7 +38,6 @@ namespace AnimeStudio
         private static readonly byte[] UnityFsMagic = Encoding.ASCII.GetBytes("UnityFS\0");
         private static readonly byte[] BlowfishKey = Encoding.ASCII.GetBytes("b8c0aeff2944d1614d6bc63dc6b0a537");
         private const int ScanChunkSize = 64 * 1024 * 1024;
-        private const int UnityFsScanChunkSize = 8 * 1024 * 1024;
         private const int ScanOverlap = 256;
         private const byte FmtEtc1Rgb = 0x0A;
         private const byte FmtEtc1Rgba = 0x0B;
@@ -92,16 +91,19 @@ namespace AnimeStudio
         }
 
         public static List<AFKJourneyUnityFsChunk> ScanLpakUnityFsChunks(string path)
+            => IsLpakPath(path) ? ScanUnityFsChunks(path) : new();
+
+        internal static List<AFKJourneyUnityFsChunk> ScanUnityFsChunks(string path, System.Threading.CancellationToken token = default)
         {
             var chunks = new List<AFKJourneyUnityFsChunk>();
-            if (!IsLpakPath(path) || !File.Exists(path))
+            if (!File.Exists(path))
             {
                 return chunks;
             }
 
             var fileInfo = new FileInfo(path);
             using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var offsets = FindUnityFsOffsets(stream);
+            var offsets = FindUnityFsOffsets(stream, token);
             var nextAllowedOffset = 0L;
 
             foreach (var offset in offsets)
@@ -131,50 +133,34 @@ namespace AnimeStudio
             return Path.Combine(directory, Path.GetFileName(path) + "_chunks", chunkName);
         }
 
-        private static List<long> FindUnityFsOffsets(Stream stream)
+        private static List<long> FindUnityFsOffsets(Stream stream, System.Threading.CancellationToken token)
         {
             var offsets = new List<long>();
-            var previous = Array.Empty<byte>();
-            var buffer = new byte[UnityFsScanChunkSize];
-            long absolute = 0;
-
-            stream.Position = 0;
-            while (true)
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
+            try
             {
-                var read = stream.Read(buffer, 0, buffer.Length);
-                if (read <= 0)
+                stream.Position = 0;
+                int carry = 0;
+                while (true)
                 {
-                    break;
-                }
-
-                var data = new byte[previous.Length + read];
-                if (previous.Length > 0)
-                {
-                    Buffer.BlockCopy(previous, 0, data, 0, previous.Length);
-                }
-                Buffer.BlockCopy(buffer, 0, data, previous.Length, read);
-
-                var searchOffset = 0;
-                while (searchOffset < data.Length)
-                {
-                    var found = data.AsSpan(searchOffset).IndexOf(UnityFsMagic);
-                    if (found < 0)
+                    token.ThrowIfCancellationRequested();
+                    long start = stream.Position - carry;
+                    int read = stream.Read(buffer, carry, buffer.Length - carry);
+                    if (read == 0) break;
+                    var data = buffer.AsSpan(0, carry + read);
+                    int cursor = 0;
+                    int found;
+                    while ((found = data[cursor..].IndexOf(UnityFsMagic)) >= 0)
                     {
-                        break;
+                        cursor += found;
+                        offsets.Add(start + cursor++);
                     }
-
-                    found += searchOffset;
-                    offsets.Add(absolute - previous.Length + found);
-                    searchOffset = found + 1;
+                    carry = Math.Min(UnityFsMagic.Length - 1, data.Length);
+                    data[^carry..].CopyTo(buffer);
                 }
-
-                absolute += read;
-                var keep = Math.Min(UnityFsMagic.Length - 1, data.Length);
-                previous = new byte[keep];
-                Buffer.BlockCopy(data, data.Length - keep, previous, 0, keep);
+                return offsets;
             }
-
-            return offsets;
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
         }
 
         private static bool TryReadUnityFsChunkHeader(Stream stream, long offset, long fileSize, int index, out AFKJourneyUnityFsChunk chunk)
@@ -199,7 +185,7 @@ namespace AnimeStudio
                 var uncompressedBlocksInfoSize = ReadUInt32BigEndian(reader);
                 var flags = ReadUInt32BigEndian(reader);
 
-                if (size <= 0 || offset + size > fileSize)
+                if (size <= 0 || size > fileSize - offset)
                 {
                     return false;
                 }

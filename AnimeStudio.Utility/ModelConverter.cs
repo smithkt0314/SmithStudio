@@ -23,6 +23,59 @@ namespace AnimeStudio
         private Dictionary<Texture2D, string> textureNameDictionary = new Dictionary<Texture2D, string>();
         private Dictionary<Transform, ImportedFrame> transformDictionary = new Dictionary<Transform, ImportedFrame>();
         Dictionary<uint, string> morphChannelNames = new Dictionary<uint, string>();
+        private readonly PreviewTextureCache previewTextures = new();
+        private readonly OriginalPreviewShaderCache previewShaders = new();
+        private readonly Dictionary<Material, ImportedMaterial> previewMaterials = new();
+
+        public AnimationSkeleton CreatePreviewSkeleton(string modelName)
+        {
+            // Export searches still own their source Avatar; preview searches
+            // run after DetachPreviewSources. Both need the same hash aliases.
+            if (avatar != null)
+                foreach (var pair in avatar.m_TOS) bonePathHash.TryAdd(pair.Key, pair.Value);
+            return new(RootFrame,
+                options.game.Type.IsZZZGroup() ? System.Text.RegularExpressions.Regex.Replace(modelName, @"_(Model|MainCity|NPC|Transform)$", "") : modelName,
+                bonePathHash, MorphList, morphChannelNames,
+                options.game.Type.IsZZZGroup() || options.game.Type is GameType.PGR_CN_JP_TW or GameType.PGR_GLB_KR);
+        }
+
+        /// <summary>Keep converted geometry and binding names, release source Unity objects.</summary>
+        public void DetachPreviewSources()
+        {
+            if (avatar != null)
+                foreach (var pair in avatar.m_TOS) bonePathHash.TryAdd(pair.Key, pair.Value);
+            avatar = null;
+            transformDictionary.Clear();
+            textureNameDictionary.Clear();
+            boundAnimationPathDic.Clear();
+            animationClipHashSet.Clear();
+            AnimationList.Clear();
+            options.materials?.Clear();
+            previewTextures.Detach();
+            previewShaders.Detach();
+            previewMaterials.Clear();
+            if (!options.previewMaterials) MaterialList.Clear();
+            TextureList.Clear();
+        }
+
+        /// <summary>Decode only the requested clip against this model's bone hashes.</summary>
+        public ImportedKeyframedAnimation ConvertPreviewAnimation(AnimationClip clip)
+        {
+            AnimationList.Clear();
+            animationClipHashSet.Clear();
+            animationClipHashSet.Add(clip);
+            try
+            {
+                ConvertAnimations();
+                var animation = AnimationList.Single();
+                if (!animation.TrackList.Any(t => t.Translations.Count + t.Rotations.Count + t.EulerRotations.Count + t.Scalings.Count > 0))
+                    animation.PreviewUnsupportedReason = clip.m_ClipBindingConstant?.genericBindings?.Any(b => b.typeID == ClassIDType.Animator) == true
+                        ? "이 클립은 Animator/Humanoid 곡선을 사용하지만 재생 가능한 Transform 본 키가 없습니다. Humanoid 리타겟팅은 아직 지원하지 않습니다."
+                        : "이 클립에는 재생 가능한 Transform 본 키가 없습니다. 재질·효과·기타 속성 곡선만 있는 클립은 현재 재생하지 못합니다.";
+                return animation;
+            }
+            finally { animationClipHashSet.Clear(); AnimationList.Clear(); }
+        }
 
         public ModelConverter(GameObject m_GameObject, Options options, AnimationClip[] animationList = null)
         {
@@ -111,6 +164,7 @@ namespace AnimeStudio
 
             m_Animator.m_GameObject.TryGet(out var m_GameObject);
             InitWithGameObject(m_GameObject, m_Animator.m_HasTransformHierarchy);
+            bonePathHash[0] = GetTransformPath(m_GameObject.m_Transform);
         }
 
         private void InitWithGameObject(GameObject m_GameObject, bool hasTransformHierarchy = true)
@@ -155,6 +209,7 @@ namespace AnimeStudio
         private void ConvertMeshRenderer(Transform m_Transform)
         {
             m_Transform.m_GameObject.TryGet(out var m_GameObject);
+            if (options.previewActiveOnly && m_GameObject.ToType()?["m_IsActive"] is false) return;
 
             if (m_GameObject.m_MeshRenderer != null)
             {
@@ -269,6 +324,7 @@ namespace AnimeStudio
 
         private void ConvertMeshRenderer(Renderer meshR)
         {
+            if (options.previewActiveOnly && meshR.ToType()?["m_Enabled"] is false) return;
             var mesh = GetMesh(meshR);
             if (mesh == null)
                 return;
@@ -527,6 +583,7 @@ namespace AnimeStudio
                         morphChannelNames[shapeChannel.nameHash] = shapeChannel.name;
 
                         channel.Name = shapeChannel.name.Split('.').Last();
+                        channel.DefaultWeight = sMesh.m_BlendShapeWeights != null && i < sMesh.m_BlendShapeWeights.Length ? sMesh.m_BlendShapeWeights[i] : 0;
                         channel.KeyframeList = new List<ImportedMorphKeyframe>(shapeChannel.frameCount);
                         var frameEnd = shapeChannel.frameIndex + shapeChannel.frameCount;
                         for (int frameIdx = shapeChannel.frameIndex; frameIdx < frameEnd; frameIdx++)
@@ -650,17 +707,42 @@ namespace AnimeStudio
             ImportedMaterial iMat;
             if (mat != null)
             {
+                if (options.previewMaterials && previewMaterials.TryGetValue(mat, out var cached)) return cached;
                 if (options.exportMaterials)
                 {
                     options.materials.Add(mat);
                 }
-                iMat = ImportedHelpers.FindMaterial(mat.m_Name, MaterialList);
+                iMat = options.previewMaterials ? null : ImportedHelpers.FindMaterial(mat.m_Name, MaterialList);
                 if (iMat != null)
                 {
                     return iMat;
                 }
                 iMat = new ImportedMaterial();
                 iMat.Name = mat.m_Name;
+                if (options.previewMaterials)
+                {
+                    if (MaterialList.Any(m => m.Name == iMat.Name)) iMat.Name += " #" + MaterialList.Count;
+                    previewMaterials.Add(mat, iMat);
+                    string shaderName = null;
+                    try { if (mat.m_Shader.TryGet(out var shader)) shaderName = shader.Name; }
+                    catch (Exception e) when (e is not OutOfMemoryException) { Logger.Warning("Preview shader: " + e.Message); }
+                    iMat.Preview = PreviewMaterial.Read(mat.m_Name, shaderName, mat.m_SavedProperties.m_Colors, mat.m_SavedProperties.m_Floats,
+                        mat.ShaderKeywords, mat.CustomRenderQueue, mat.StringTags.GetValueOrDefault("RenderType", ""));
+                    iMat.Preview.Main = previewTextures.Read(mat, "_BaseMap", "_MainTex", "_AlbedoTex", "_BaseColorMap");
+                    iMat.Preview.Normal = previewTextures.Read(mat, "_BumpMap", "_NormalMap", "_NormalTex");
+                    iMat.Preview.Mask = previewTextures.Read(mat, "_MaskTex", "_OcclusionMap");
+                    iMat.Preview.Emission = previewTextures.Read(mat, "_EmissionMap", "_EmissionTex");
+                    iMat.Preview.Pbr = previewTextures.Read(mat, "_PBRMask", "_MetallicGlossMap");
+                    try
+                    {
+                        if (mat.m_Shader.TryGet(out var originalShader)) previewShaders.Attach(iMat.Preview, mat, originalShader, previewTextures);
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        iMat.Preview.OriginalShaderError = e.Message;
+                        Logger.Warning($"Original preview shader {mat.m_Name}: {e.Message}");
+                    }
+                }
                 //default values
                 iMat.Diffuse = new Color(0.8f, 0.8f, 0.8f, 1);
                 iMat.Ambient = new Color(0.2f, 0.2f, 0.2f, 1);
@@ -708,6 +790,7 @@ namespace AnimeStudio
                 iMat.Textures = new List<ImportedMaterialTexture>();
                 foreach (var texEnv in mat.m_SavedProperties.m_TexEnvs)
                 {
+                    if (!options.convertTextures || options.previewMaterials) continue;
                     if (!texEnv.Value.m_Texture.TryGet<Texture2D>(out var m_Texture2D)) //TODO other Texture
                     {
                         continue;
@@ -880,11 +963,9 @@ namespace AnimeStudio
                                 channelName = channelName.Substring(dotPos + 1);
                             }
 
-                            var path = GetPathByChannelName(channelName);
-                            if (string.IsNullOrEmpty(path))
-                            {
-                                path = FixBonePath(animationClip, m_FloatCurve.path);
-                            }
+                            var path = FixBonePath(animationClip, m_FloatCurve.path);
+                            if (!MorphList.Any(m => m.Path == path && m.Channels.Any(c => c.Name == channelName)))
+                                path = GetPathByChannelName(channelName) ?? path;
                             var track = iAnim.FindTrack(path, channelName);
                             if (track.BlendShape == null)
                             {
@@ -997,11 +1078,9 @@ namespace AnimeStudio
                     channelName = channelName.Substring(dotPos + 1);
                 }
 
-                var path = GetPathByChannelName(channelName);
-                if (string.IsNullOrEmpty(path))
-                {
-                    path = FixBonePath(GetPathFromHash(binding.path));
-                }
+                var path = FixBonePath(GetPathFromHash(binding.path));
+                if (!MorphList.Any(m => m.Path == path && m.Channels.Any(c => c.Name == channelName)))
+                    path = GetPathByChannelName(channelName) ?? path;
                 var track = iAnim.FindTrack(path, channelName);
                 if (track.BlendShape == null)
                 {
@@ -1145,17 +1224,19 @@ namespace AnimeStudio
 
         private string GetPathByChannelName(string channelName)
         {
+            string result = null;
             foreach (var morph in MorphList)
             {
                 foreach (var channel in morph.Channels)
                 {
                     if (channel.Name == channelName)
                     {
-                        return morph.Path;
+                        if (result != null && result != morph.Path) return null;
+                        result = morph.Path;
                     }
                 }
             }
-            return null;
+            return result;
         }
 
         private string GetChannelNameFromHash(uint attribute)
@@ -1176,6 +1257,9 @@ namespace AnimeStudio
             public Game game;
             public bool collectAnimations;
             public bool exportMaterials;
+            public bool convertTextures = true;
+            public bool previewMaterials;
+            public bool previewActiveOnly;
             public HashSet<Material> materials;
             public Dictionary<string, (bool, int)> uvs;
             public Dictionary<string, int> texs; 

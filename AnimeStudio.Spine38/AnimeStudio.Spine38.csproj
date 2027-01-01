@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../ThirdParty/Spine38/src/**/*.cs" />
+    <Content Include="../ThirdParty/Spine38/LICENSE" Link="Licenses/Spine38-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../ThirdParty/Spine38/UPSTREAM.txt" Link="Licenses/Spine38-UPSTREAM.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

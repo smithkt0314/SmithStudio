@@ -8,6 +8,7 @@ namespace AnimeStudio
 {
     public static class ResourceIndex
     {
+        public static string Fingerprint { get; private set; } = string.Empty;
         private static AssetIndex Instance = new();
         private static Dictionary<uint, Dictionary<uint, string>> BundleMap = new Dictionary<uint, Dictionary<uint, string>>();
         public static void FromFile(string path)
@@ -33,6 +34,7 @@ namespace AnimeStudio
                         JsonConvert.PopulateObject(json, Instance, settings);
 
                         BuildBundleMap();
+                        Fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
                     }
                 }
                 catch (Exception e)
@@ -63,6 +65,7 @@ namespace AnimeStudio
         }
         public static void Clear()
         {
+            Fingerprint = string.Empty;
             Instance.Types.Clear();
             Instance.SubAssets.Clear();
             Instance.Dependencies.Clear();

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <cstdint>
 #define AS_API(ret_type) extern "C" __declspec(dllexport) ret_type __cdecl
 struct decompressed_clip
@@ -15,3 +15,5 @@ AS_API(void) DecompressTracksZZZ(void* transform_data, int transform_size,
 AS_API(const char*) GetLastDecompressError();
 AS_API(const char*) GetLastDecompressInfo();
 AS_API(void) Dispose(decompressed_clip& out);
+
+AS_API(int) GetDecompressAbiVersion();

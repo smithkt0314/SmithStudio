@@ -1,4 +1,4 @@
-﻿
+
 using Newtonsoft.Json;
 using OpenTK.Graphics.OpenGL;
 using System;
@@ -30,9 +30,12 @@ namespace AnimeStudio.GUI
     partial class MainForm : Form
     {
         private AssetItem lastSelectedItem;
+        private readonly List<FolderBrowser> folderBrowsers = new();
+        private CatalogAssetSession catalogPreview;
+        private FolderAssetCatalog previewCatalog;
+        private bool closeAfterCatalogs;
         private AssetBrowser assetBrowser;
         private AboutForm aboutForm;
-        private GameSelector gameSelector;
         private UnityCNEdit unityCNEdit;
         private DirectBitmap imageTexture;
         private string tempClipboard;
@@ -64,6 +67,7 @@ namespace AnimeStudio.GUI
         private int uniformViewMatrix;
         private int uniformProjMatrix;
         private int vao;
+        private readonly List<int> previewBuffers = new();
         private OpenTK.Mathematics.Vector3[] vertexData;
         private OpenTK.Mathematics.Vector3[] normalData;
         private OpenTK.Mathematics.Vector3[] normal2Data;
@@ -93,21 +97,196 @@ namespace AnimeStudio.GUI
         public MainForm()
         {
             Thread.CurrentThread.CurrentCulture = new CultureInfo("en-US");
+            StudioUi.Dark = Environment.GetEnvironmentVariable("ANIMESTUDIO_HUB_THEME") == "FModel"
+                || Properties.Settings.Default.guiTheme == (int)GuiColorTheme.Dark
+                || Properties.Settings.Default.guiTheme == (int)GuiColorTheme.System && IsSystemInDarkMode();
+#if NET9_0_OR_GREATER
+#pragma warning disable WFO5001
+            Application.SetColorMode(StudioUi.Dark ? SystemColorMode.Dark : SystemColorMode.Classic);
+#pragma warning restore WFO5001
+#endif
             InitializeComponent();
+            InitializeAnimationPreview();
+            InitializeSpinePreview();
+            InitializeAnimatorLibrary();
+            InitializePreviewCamera();
             ApplyTheme();
-            Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion}";
+            Text = $"SmithStudio v{System.Windows.Forms.Application.ProductVersion}";
             InitializeExportOptions();
             InitializeProgressBar();
             InitializeLogger();
             InitalizeOptions();
             FMODinit();
+            InitializeWorkspaceUi();
+            InitializeAudioPreview();
+            InitializeVideoPreview();
+            var compareMaps = new ToolStripMenuItem("Compare Asset Maps…");
+            compareMaps.Click += (_, _) => { assetBrowser = new AssetBrowser(this); assetBrowser.Show(this); };
+            miscToolStripMenuItem.DropDownItems.Insert(miscToolStripMenuItem.DropDownItems.IndexOf(assetBrowserToolStripMenuItem) + 1, compareMaps);
+            assetBrowserToolStripMenuItem.Text = "Open Asset Map…";
+            InitializeWorkspaceIssues();
+            InitializeWorkspaceState();
+            FormClosing += (_, e) =>
+            {
+                if (folderBrowsers.Count == 0) return;
+                e.Cancel = true;
+                closeAfterCatalogs = true;
+                foreach (var browser in folderBrowsers.ToArray()) browser.Close();
+            };
+        }
+
+        private bool TryOpenCatalog(string[] paths)
+            => TryOpenCatalog(new CatalogInput(paths, UnityVersion: specifyUnityVersion.Text));
+
+        private bool TryOpenCatalog(CatalogInput input)
+        {
+            if (input.MapPath == null && input.CabMapPath == null && input.Paths?.Length == 1
+                && Path.GetExtension(input.Paths[0]).Equals(".txt", StringComparison.OrdinalIgnoreCase) && input.Entries == null)
+            {
+                var basePath = Path.GetDirectoryName(Path.GetFullPath(input.Paths[0]));
+                input = input with { Paths = File.ReadAllLines(input.Paths[0]).Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => Path.GetFullPath(p.Trim(), basePath)).ToArray() };
+            }
+            if (input.MapPath == null && input.Paths?.Length == 1 && AssetMapStream.IsAssetMapPath(input.Paths[0]))
+                input = input with { MapPath = input.Paths[0], Paths = Array.Empty<string>() };
+            if (folderBrowsers.Any(browser => browser.IsBusy)) return false;
+            if (input.MapPath == null && input.CabMapPath == null && (input.Paths == null || input.Paths.Length == 0)) return false;
+            ResetForm();
+            var browser = new FolderBrowser(this, input, Studio.Game);
+            folderBrowsers.Add(browser);
+            tabControl1.Visible = progressbarPanel.Visible = false;
+            splitContainer1.Panel1.Controls.Add(browser);
+            browser.FormClosed += (_, _) =>
+            {
+                folderBrowsers.Remove(browser);
+                splitContainer1.Panel1.Controls.Remove(browser);
+                tabControl1.Visible = progressbarPanel.Visible = true;
+                if (closeAfterCatalogs && folderBrowsers.Count == 0 && !IsDisposed)
+                    BeginInvoke(new Action(Close));
+            };
+            browser.Show();
+            StatusStripUpdate("Asset catalog opened. Select assets on the left; preview appears on the right.");
+            return true;
+        }
+
+        internal void SetCatalogTitle(int count) => Text = $"SmithStudio - Asset catalog - {count:N0} assets";
+
+        internal async Task<string> OpenCatalogAssetAsync(FolderAssetCatalog catalog, CatalogAsset entry, CancellationToken cancellationToken)
+        {
+            if (entry.Type == ClassIDType.AnimationClip && animationModel != null && ReferenceEquals(previewCatalog, catalog))
+            {
+                return await PlayCatalogAnimationAsync(catalog, entry, cancellationToken);
+            }
+            ResetForm(keepFolderBrowser: true);
+            Studio.Game = catalog.Game;
+            if (entry.IsExternal)
+            {
+                var external = new AssetItem(entry.Name, entry.Type, entry.Source, entry.SerializedSize, entry.Container);
+                external.SetSubItems(); exportableAssets.Add(external); visibleAssets = exportableAssets;
+                assetListView.VirtualListSize = 1;
+                if (entry.Type == ClassIDType.VideoClip && enablePreview.Checked)
+                {
+                    lastSelectedItem = external;
+                    await OpenVideoPreviewAsync(external, cancellationToken, catalog: catalog);
+                    return "Video: " + entry.Name;
+                }
+                if (entry.Type == ClassIDType.AudioClip && enablePreview.Checked)
+                {
+                    lastSelectedItem = external;
+                    await OpenAudioPreviewAsync(external, token: cancellationToken);
+                    return "Audio: " + entry.Name;
+                }
+                selectAsset(assetListView, new ListViewItemSelectionChangedEventArgs(external, 0, true));
+                return "Preview: " + entry.Name;
+            }
+            assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
+            catalogPreview = new CatalogAssetSession(catalog, assetsManager);
+            previewCatalog = catalog;
+            SpinePreviewAsset pendingSpine = null;
+            var previewSpine = enablePreview.Checked;
+            try
+            {
+                var loaded = await Task.Run(() =>
+                {
+                    var environment = entry.Type == ClassIDType.Animator && catalog.IsComplete ? PgrPreviewEnvironment.Load(catalog, cancellationToken) : null;
+                    var asset = catalogPreview.Load(entry, cancellationToken);
+                    if (previewSpine && SpinePreviewLoader.IsCandidate(entry))
+                    {
+                        pendingSpine = SpinePreviewLoader.TryLoad(asset, entry, catalog, catalogPreview, cancellationToken);
+                        if (pendingSpine != null) pendingSpine = SpinePreviewSceneLoader.Compose(asset, pendingSpine, cancellationToken);
+                    }
+                    return (Item: new AssetItem(asset)
+                    {
+                        Text = entry.Name, Container = entry.Container, UniqueID = "#" + entry.PathID
+                    }, Environment: environment);
+                }, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = loaded.Item;
+                previewEnvironment = loaded.Environment;
+                item.SetSubItems();
+                exportableAssets.Add(item);
+                visibleAssets = exportableAssets;
+                assetListView.VirtualListSize = 1;
+                PopulateTypeFilters();
+                Text = $"SmithStudio v{Application.ProductVersion} - {catalog.Game.DisplayName} - {entry.Name}";
+                // The original asset list is hidden behind the catalog. Its
+                // native selection notifications no longer drive the preview.
+                if (pendingSpine != null)
+                {
+                    lastSelectedItem = item;
+                    var spine = pendingSpine; pendingSpine = null;
+                    ShowSpinePreview(spine);
+                }
+                else if (enablePreview.Checked && (item.Asset is VideoClip or MovieTexture || item.Asset is TextAsset videoText
+                    && (VideoFileFormats.IsVideoPath(videoText.Name) || VideoFileFormats.DetectExtension(videoText.m_Script) != null)))
+                {
+                    lastSelectedItem = item;
+                    await OpenVideoPreviewAsync(item, cancellationToken);
+                }
+                else if (enablePreview.Checked && (item.Asset is AudioClip || item.Asset is TextAsset audioText
+                    && (AudioFileFormats.IsAudioPath(audioText.Name) || AudioFileFormats.DetectExtension(audioText.m_Script) != null)))
+                {
+                    lastSelectedItem = item;
+                    await OpenAudioPreviewAsync(item, token: cancellationToken);
+                }
+                else selectAsset(assetListView, new ListViewItemSelectionChangedEventArgs(item, 0, true));
+                if (!catalog.IsComplete && catalogPreview.UnresolvedDependencies.Count > 0)
+                    throw new InvalidDataException("이 에셋의 참조 파일이 아직 스캔되지 않았습니다. 스캔이 더 진행된 뒤 다시 선택하세요.");
+                StatusStripUpdate("Preview: " + entry.Name);
+                return "Preview: " + entry.Name;
+            }
+            catch
+            {
+                pendingSpine?.Dispose();
+                ResetForm(keepFolderBrowser: true);
+                throw;
+            }
+        }
+
+        internal void ReleaseCatalogPreview(FolderAssetCatalog catalog)
+        {
+            if (!IsDisposed && ReferenceEquals(previewCatalog, catalog)) ResetForm(keepFolderBrowser: true);
+        }
+
+        internal void SetFolderOperation(FolderBrowser active, bool running)
+        {
+            // The catalog lives inside this form now. Keep its list interactive
+            // while serializing operations that use the shared parser/preview.
+            if (!IsDisposed)
+            {
+                menuStrip1.Enabled = tabControl1.Enabled = !running && !folderBrowsers.Any(b => b.IsScanning);
+                tabControl2.Enabled = !running;
+            }
+            foreach (var browser in folderBrowsers)
+                if (!ReferenceEquals(browser, active) && !browser.IsDisposed) browser.Enabled = !running;
         }
 
         private void ApplyTheme()
         {
 #if NET9_0_OR_GREATER
 #pragma warning disable WFO5001
-            var currentTheme = Properties.Settings.Default.guiTheme;
+            var currentTheme = Environment.GetEnvironmentVariable("ANIMESTUDIO_HUB_THEME") == "FModel"
+                ? (int)GuiColorTheme.Dark : Properties.Settings.Default.guiTheme;
 
             try
             {
@@ -173,12 +352,7 @@ namespace AnimeStudio.GUI
             Properties.Settings.Default.Save();
             Logger.Info("Updated app theme !");
 
-            var text = "Please keep in mind dark mode is still in beta, a better support is planned in future versions of .NET. The application needs to restart in order to apply the theme.";
-
-            if (selectedTheme == 2)
-            {
-                text = "The application needs to restart in order to apply the theme.";
-            }
+            var text = "Restart SmithStudio to apply the theme throughout the workspace.";
 
             MessageBox.Show(text, "Information", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
@@ -209,19 +383,15 @@ namespace AnimeStudio.GUI
         private void InitializeLogger()
         {
             logger = new GUILogger(StatusStripUpdate);
-            ConsoleHelper.AllocConsole();
-            ConsoleHelper.SetConsoleTitle("Debug Console");
-            var handle = ConsoleHelper.GetConsoleWindow();
-            if (enableConsole.Checked)
+            if (dockedLogger == null)
             {
-                Logger.Default = new ConsoleLogger();
-                ConsoleHelper.ShowWindow(handle, ConsoleHelper.SW_SHOW);
+                dockedLogger = new StudioLogSink(EnqueueLog);
+                var oldOut = Console.Out; var oldError = Console.Error;
+                Console.SetOut(new StudioConsoleWriter(EnqueueLog)); Console.SetError(new StudioConsoleWriter(EnqueueLog));
+                Disposed += (_, _) => { Console.SetOut(oldOut); Console.SetError(oldError); if (ReferenceEquals(Logger.Default, dockedLogger)) Logger.Default = new DummyLogger(); };
             }
-            else
-            {
-                Logger.Default = logger;
-                ConsoleHelper.ShowWindow(handle, ConsoleHelper.SW_HIDE);
-            }
+            Logger.Default = dockedLogger;
+            loggedEventsMenuItem.DropDownItems.Clear();
             var loggerEventType = (LoggerEvent)Properties.Settings.Default.loggerEventType;
             var loggerEventTypes = Enum.GetValues<LoggerEvent>().ToArray()[1..^1];
             foreach (var loggerEvent in loggerEventTypes)
@@ -281,6 +451,16 @@ namespace AnimeStudio.GUI
                 TypeFlags.SetTypes(JsonConvert.DeserializeObject<Dictionary<ClassIDType, (bool, bool)>>(Properties.Settings.Default.types));
             }
             
+            var startupGame = UnityLaunchProfile.Consume();
+            if (startupGame != null)
+            {
+                Studio.Game = startupGame;
+                Properties.Settings.Default.selectedGame = GameManager.GetGameIndex(startupGame);
+                if (startupGame.Type == GameType.UnityCNCustomKey && startupGame is UnityCNGame custom)
+                    Properties.Settings.Default.lastUnityCNKey = custom.Key.Key;
+                Properties.Settings.Default.Save();
+            }
+            assetsManager.Game = Studio.Game;
             Logger.Info($"Target Game is {Studio.Game.Type}");
 
             if (Studio.Game.IsUnityCN())
@@ -309,7 +489,7 @@ namespace AnimeStudio.GUI
             MapNameComboBox.SelectedIndexChanged += new EventHandler(specifyNameComboBox_SelectedIndexChanged);
             if (!string.IsNullOrEmpty(Properties.Settings.Default.selectedCABMapName))
             {
-                if (!AssetsHelper.LoadCABMapInternal(Properties.Settings.Default.selectedCABMapName))
+                if (!AssetsHelper.LoadCABMapInternal(Properties.Settings.Default.selectedCABMapName, Studio.Game?.Type))
                 {
                     Properties.Settings.Default.selectedCABMapName = "";
                     Properties.Settings.Default.Save();
@@ -374,11 +554,12 @@ namespace AnimeStudio.GUI
 
         private bool SizeWarning(long totalSize)
         {
-            long estimatedUsedRam = (long)(totalSize * 8.5); // number deduced by loading different sets of assets and averaging the sizes
             ulong ramLeft = new ComputerInfo().AvailablePhysicalMemory;
-            if (estimatedUsedRam > (long)ramLeft)
+            // Keep a conservative warning threshold; disk-backed bundle buffers make
+            // the previous fixed 8.5x RAM estimate unsuitable for predicting usage.
+            if (totalSize > ramLeft / 8.5)
             {
-                var result = MessageBox.Show($"You are trying to load {FormatBytes(totalSize)} of data, which will make the tool use approximately {FormatBytes(estimatedUsedRam)} of ram, but you have {FormatBytes(ramLeft)} left, continue ?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                var result = MessageBox.Show($"You are trying to load {FormatBytes(totalSize)} of data with {FormatBytes(ramLeft)} of RAM available.\n\nBundle buffers use temporary files when their memory budget is reached, but parsed assets can still exceed the available RAM. For large folders, use Maps > Asset Map > Build, then Open Asset Browser to load only selected assets.\n\nContinue loading everything?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 return result == DialogResult.Yes;
             }
             return true;
@@ -386,6 +567,9 @@ namespace AnimeStudio.GUI
 
         public async void LoadPaths(List<AssetFilterDataItem> filterData, params string[] paths)
         {
+            if (folderBrowsers.Any(browser => browser.IsBusy)) return;
+            if (TryOpenCatalog(new CatalogInput(paths, UnityVersion: specifyUnityVersion.Text, Entries: filterData?.Select(e => new AssetEntry
+                { Name = e.Name, Container = e.Container, Source = e.Source, PathID = e.PathID, Type = e.Type, Offset = e.Offset }).ToArray()))) return;
             long totalSize = GetTotalSize(paths);
             if (!SizeWarning(totalSize)) return;
 
@@ -421,6 +605,7 @@ namespace AnimeStudio.GUI
                 {
                     paths = File.ReadAllLines(paths[0]);
                 }
+                if (TryOpenCatalog(paths)) return;
                 await Task.Run(() => assetsManager.LoadFiles(paths));
                 BuildAssetStructures(paths);
             }
@@ -433,6 +618,8 @@ namespace AnimeStudio.GUI
             if (openFolderDialog.ShowDialog(this) == DialogResult.OK)
             {
                 openDirectoryBackup = openFolderDialog.Folder;
+
+                if (TryOpenCatalog(new[] { openDirectoryBackup })) return;
 
                 long totalSize = GetFolderSize(openDirectoryBackup);
                 if (!SizeWarning(totalSize)) return;
@@ -487,7 +674,7 @@ namespace AnimeStudio.GUI
                     visibleAssets = exportableAssets;
                     assetListView.VirtualListSize = visibleAssets.Count;
                     PopulateTypeFilters();
-                    Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion} - AFK Journey loose assets";
+                    Text = $"SmithStudio v{System.Windows.Forms.Application.ProductVersion} - AFK Journey loose assets";
                     StatusStripUpdate($"Loaded {visibleAssets.Count} AFK Journey loose files for preview.");
                     return;
                 }
@@ -518,7 +705,7 @@ namespace AnimeStudio.GUI
                 }
             }
 
-            Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion} - {productName} - {assetsManager.assetsFileList[0].unityVersion} - {assetsManager.assetsFileList[0].m_TargetPlatform}";
+            Text = $"SmithStudio v{System.Windows.Forms.Application.ProductVersion} - {productName} - {assetsManager.assetsFileList[0].unityVersion} - {assetsManager.assetsFileList[0].m_TargetPlatform}";
 
             if (Studio.Game?.Type == GameType.AFKJourney)
             {
@@ -647,6 +834,8 @@ namespace AnimeStudio.GUI
 
         private void AnimeStudioForm_KeyDown(object sender, KeyEventArgs e)
         {
+            if(HandlePreviewCameraKey(e))return;
+            if (folderBrowsers.Any(browser => browser.ContainsFocus)) return;
             if (glControl.Visible)
             {
                 if (e.Control)
@@ -756,7 +945,7 @@ namespace AnimeStudio.GUI
                             }
                             else
                             {
-                                previewPanel.BackgroundImage = Properties.Resources.preview;
+                                previewPanel.BackgroundImage = null;
                                 previewPanel.BackgroundImageLayout = ImageLayout.Center;
                             }
                         }
@@ -1040,7 +1229,16 @@ namespace AnimeStudio.GUI
 
         private void selectAsset(object sender, ListViewItemSelectionChangedEventArgs e)
         {
-            previewPanel.BackgroundImage = Properties.Resources.preview;
+            ClearVideoPreview();
+            ClearSpinePreview();
+            if (e.IsSelected && ((AssetItem)e.Item).Asset is AnimationClip playingClip && animationModel != null)
+            {
+                try { PauseAnimation(); ActivateAnimation(animationModel.ConvertPreviewAnimation(playingClip)); }
+                catch (Exception error) { StatusStripUpdate(error.Message); Logger.Error(error.Message); }
+                return;
+            }
+            ClearAnimationPreview();
+            previewPanel.BackgroundImage = null;
             previewPanel.BackgroundImageLayout = ImageLayout.Center;
             previewPanel.ContextMenuStrip = null;
             classTextBox.Visible = false;
@@ -1078,6 +1276,9 @@ namespace AnimeStudio.GUI
 
         private void classesListView_ItemSelectionChanged(object sender, ListViewItemSelectionChangedEventArgs e)
         {
+            ClearVideoPreview();
+            ClearSpinePreview();
+            ClearAnimationPreview();
             classTextBox.Visible = true;
             assetInfoLabel.Visible = false;
             assetInfoLabel.Text = null;
@@ -1113,6 +1314,17 @@ namespace AnimeStudio.GUI
                     return;
                 }
 
+                if (catalogPreview == null && assetItem.Asset is TextAsset or MonoBehaviour)
+                {
+                    var spine = SpinePreviewLoader.TryLoad(assetItem.Asset, null, null, null);
+                    if (spine != null)
+                    {
+                        try { ShowSpinePreview(SpinePreviewSceneLoader.Compose(assetItem.Asset, spine)); }
+                        catch { spine.Dispose(); throw; }
+                        return;
+                    }
+                }
+
                 switch (assetItem.Asset)
                 {
                     case GameObject m_GameObject when Properties.Settings.Default.enableModelPreview:
@@ -1122,10 +1334,16 @@ namespace AnimeStudio.GUI
                         PreviewTexture2D(assetItem, m_Texture2D);
                         break;
                     case AudioClip m_AudioClip:
-                        PreviewAudioClip(assetItem, m_AudioClip);
+                        _ = OpenAudioPreviewAsync(assetItem);
                         break;
                     case Shader m_Shader:
                         PreviewShader(m_Shader);
+                        break;
+                    case TextAsset videoText when VideoFileFormats.IsVideoPath(videoText.Name) || VideoFileFormats.DetectExtension(videoText.m_Script) != null:
+                        _ = OpenVideoPreviewAsync(assetItem);
+                        break;
+                    case TextAsset audioText when AudioFileFormats.IsAudioPath(audioText.Name) || AudioFileFormats.DetectExtension(audioText.m_Script) != null:
+                        _ = OpenAudioPreviewAsync(assetItem);
                         break;
                     case TextAsset m_TextAsset:
                         PreviewTextAsset(m_TextAsset);
@@ -1141,7 +1359,7 @@ namespace AnimeStudio.GUI
                         break;
                     case VideoClip _:
                     case MovieTexture _:
-                        StatusStripUpdate("Only supported export.");
+                        _ = OpenVideoPreviewAsync(assetItem);
                         break;
                     case Sprite m_Sprite:
                         PreviewSprite(assetItem, m_Sprite);
@@ -1180,6 +1398,18 @@ namespace AnimeStudio.GUI
         {
             switch (assetItem.Type)
             {
+                case ClassIDType.AssetBundle:
+                case ClassIDType.DefaultAsset:
+                    assetItem.VirtualContent = YiRenCatalog.Describe(assetItem.ExternalPath, assetItem.Container);
+                    PreviewText(assetItem.VirtualContent);
+                    StatusStripUpdate("YiRenZhiXia · 패키지 정보 · 원본 파일 내보내기 지원");
+                    break;
+                case ClassIDType.VideoClip:
+                    _ = OpenVideoPreviewAsync(assetItem);
+                    break;
+                case ClassIDType.AudioClip:
+                    _ = OpenAudioPreviewAsync(assetItem);
+                    break;
                 case ClassIDType.Texture2D:
                     var decoded = AFKJourneyUtils.DecodeDxtToBitmapData(assetItem.ExternalPath);
                     FlipPixelsVertically(decoded.Pixels, decoded.Width, decoded.Height);
@@ -1619,8 +1849,7 @@ namespace AnimeStudio.GUI
                 glControl.Visible = true;
                 CreateVAO();
                 StatusStripUpdate("Using OpenGL Version: " + GL.GetString(StringName.Version) + "\n"
-                                  + "'Mouse Left'=Rotate | 'Mouse Right'=Move | 'Mouse Wheel'=Zoom \n"
-                                  + "'Ctrl W'=Wireframe | 'Ctrl S'=Shade | 'Ctrl N'=ReNormal ");
+                                  + CameraHelp);
             }
             else
             {
@@ -1636,6 +1865,7 @@ namespace AnimeStudio.GUI
                 game = Studio.Game,
                 collectAnimations = Properties.Settings.Default.collectAnimations,
                 exportMaterials = false,
+                convertTextures = false,
                 materials = new HashSet<Material>(),
                 uvs = JsonConvert.DeserializeObject<Dictionary<string, (bool, int)>>(Properties.Settings.Default.uvs),
                 texs = JsonConvert.DeserializeObject<Dictionary<string, int>>(Properties.Settings.Default.texs),
@@ -1651,11 +1881,14 @@ namespace AnimeStudio.GUI
                 game = Studio.Game,
                 collectAnimations = Properties.Settings.Default.collectAnimations,
                 exportMaterials = false,
+                convertTextures = false,
+                previewMaterials = true,
                 materials = new HashSet<Material>(),
-                uvs = JsonConvert.DeserializeObject<Dictionary<string, (bool, int)>>(Properties.Settings.Default.uvs),
+                uvs = Enumerable.Range(0, 8).ToDictionary(i => "UV" + i, i => (true, 0)),
                 texs = JsonConvert.DeserializeObject<Dictionary<string, int>>(Properties.Settings.Default.texs),
             };
             var model = new ModelConverter(m_Animator, options, Array.Empty<AnimationClip>());
+            PinAnimationModel(model, m_Animator);
             PreviewModel(model);
         }
 
@@ -1669,7 +1902,7 @@ namespace AnimeStudio.GUI
 
         private void PreviewModel(ModelConverter model)
         {
-            if (model.MeshList.Count > 0)
+            if (model.MeshList.Any(mesh => mesh.VertexList.Count > 0))
             {
                 viewMatrixData = Matrix4.CreateRotationY(-(float)Math.PI / 4) * Matrix4.CreateRotationX(-(float)Math.PI / 6);
                 #region Vertices
@@ -1733,11 +1966,19 @@ namespace AnimeStudio.GUI
                 #region Colors
                 colorData = model.MeshList.SelectMany(x => x.VertexList).Select(x => new OpenTK.Mathematics.Vector4(x.Color.R, x.Color.G, x.Color.B, x.Color.A)).ToArray();
                 #endregion
+                if (ReferenceEquals(model, animationModel))
+                {
+                    CopyAnimationVertices();
+                    min = vertexData.Aggregate(OpenTK.Mathematics.Vector3.ComponentMin);
+                    max = vertexData.Aggregate(OpenTK.Mathematics.Vector3.ComponentMax);
+                    modelMatrixData = Matrix4.CreateTranslation(-(min + max) / 2)
+                        * Matrix4.CreateScale(2f / Math.Max(1e-5f, (max - min).Length));
+                }
                 glControl.Visible = true;
+                PrepareModelMaterials(model);
                 CreateVAO();
                 StatusStripUpdate("Using OpenGL Version: " + GL.GetString(StringName.Version) + "\n"
-                                  + "'Mouse Left'=Rotate | 'Mouse Right'=Move | 'Mouse Wheel'=Zoom \n"
-                                  + "'Ctrl W'=Wireframe | 'Ctrl S'=Shade | 'Ctrl N'=ReNormal ");
+                                  + CameraHelp);
             }
             else
             {
@@ -1795,7 +2036,7 @@ namespace AnimeStudio.GUI
             }
         }
 
-        private void StatusStripUpdate(string statusText)
+        internal void StatusStripUpdate(string statusText)
         {
             if (InvokeRequired)
             {
@@ -1808,9 +2049,20 @@ namespace AnimeStudio.GUI
             }
         }
 
-        public void ResetForm()
+        public void ResetForm(bool keepFolderBrowser = false)
         {
-            Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion}";
+            ClearVideoPreview();
+            ClearSpinePreview();
+            ResetPreviewCamera();
+            ClearAnimationPreview();
+            if (!keepFolderBrowser)
+                foreach (var browser in folderBrowsers.ToArray()) browser.Close();
+            Text = $"SmithStudio v{System.Windows.Forms.Application.ProductVersion}";
+            catalogPreview?.Dispose();
+            catalogPreview = null;
+            previewCatalog = null;
+            assetsManager.LazyLoadObjects = false;
+            assetsManager.LoadDependency = null;
             assetsManager.Clear();
             assemblyLoader.Clear();
             exportableAssets.Clear();
@@ -1820,10 +2072,19 @@ namespace AnimeStudio.GUI
             assetListView.Items.Clear();
             classesListView.Items.Clear();
             classesListView.Groups.Clear();
-            previewPanel.BackgroundImage = Properties.Resources.preview;
+            previewPanel.BackgroundImage = null;
             previewPanel.ContextMenuStrip = null;
             imageTexture?.Dispose();
             imageTexture = null;
+            ReleasePreviewBuffers();
+            vertexData = normalData = normal2Data = null;
+            ReleasePreviewMaterials();
+            previewEnvironment = null;
+            colorData = null;
+            indiceData = null;
+            textPreviewBox.Clear();
+            dumpTextBox.Clear();
+            fontPreviewBox.Clear();
             previewPanel.BackgroundImageLayout = ImageLayout.Center;
             assetInfoLabel.Visible = false;
             assetInfoLabel.Text = null;
@@ -2247,13 +2508,17 @@ namespace AnimeStudio.GUI
 
         private async void ExportAssets(ExportFilter type, ExportType exportType)
         {
+            if (folderBrowsers.Count > 0)
+            {
+                await folderBrowsers[0].ExportAssets(type, exportType);
+                return;
+            }
             if (exportableAssets.Count > 0)
             {
                 var saveFolderDialog = new OpenFolderDialog();
                 saveFolderDialog.InitialFolder = saveDirectoryBackup;
                 if (saveFolderDialog.ShowDialog(this) == DialogResult.OK)
                 {
-                    timer.Stop();
                     saveDirectoryBackup = saveFolderDialog.Folder;
                     List<AssetItem> toExportAssets = null;
                     switch (type)
@@ -2268,6 +2533,12 @@ namespace AnimeStudio.GUI
                             toExportAssets = visibleAssets;
                             break;
                     }
+                    if (toExportAssets == null || toExportAssets.Count == 0) return;
+                    var reviewSummary = new ExportReviewSummary();
+                    foreach (var item in toExportAssets) reviewSummary.Add(item.Text, item.Type, item.FullSize);
+                    using var review = new ExportReviewDialog(reviewSummary, saveFolderDialog.Folder, exportType, type.ToString());
+                    if (review.ShowDialog(this) != DialogResult.OK) return;
+                    timer.Stop();
                     await Studio.ExportAssets(saveFolderDialog.Folder, toExportAssets, exportType, Properties.Settings.Default.openAfterExport);
                 }
             }
@@ -2423,6 +2694,11 @@ namespace AnimeStudio.GUI
 
         private void tabControl2_SelectedIndexChanged(object sender, EventArgs e)
         {
+            if (tabControl2.SelectedIndex == 1 && animationPlayer?.ClipName != null)
+            {
+                dumpTextBox.Text = $"Animator: {animationModelName}\r\nAnimationClip: {animationPlayer.ClipName}\r\nDuration: {animationPlayer.Duration:F3} s\r\nMatched transform tracks: {animationPlayer.MatchedTracks}\r\nUnmatched transform tracks: {animationPlayer.UnmatchedTracks}";
+                return;
+            }
             if (tabControl2.SelectedIndex == 1 && lastSelectedItem != null)
             {
                 dumpTextBox.Text = DumpAsset(lastSelectedItem.Asset);
@@ -2535,7 +2811,7 @@ namespace AnimeStudio.GUI
             var name = MapNameComboBox.SelectedItem.ToString();
             await Task.Run(() =>
             {
-                if (AssetsHelper.LoadCABMapInternal(name))
+                if (AssetsHelper.LoadCABMapInternal(name, Studio.Game?.Type))
                 {
                     Properties.Settings.Default.selectedCABMapName = name;
                     Properties.Settings.Default.Save();
@@ -2707,17 +2983,7 @@ namespace AnimeStudio.GUI
             Properties.Settings.Default.enableConsole = enableConsole.Checked;
             Properties.Settings.Default.Save();
 
-            var handle = ConsoleHelper.GetConsoleWindow();
-            if (enableConsole.Checked)
-            {
-                Logger.Default = new ConsoleLogger();
-                ConsoleHelper.ShowWindow(handle, ConsoleHelper.SW_SHOW);
-            }
-            else
-            {
-                Logger.Default = logger;
-                ConsoleHelper.ShowWindow(handle, ConsoleHelper.SW_HIDE);
-            }
+            if (logSplit != null) logSplit.Panel2Collapsed = !enableConsole.Checked;
         }
 
         private void enableFileLogging_CheckedChanged(object sender, EventArgs e)
@@ -2801,14 +3067,14 @@ namespace AnimeStudio.GUI
             {
                 var path = openFileDialog.FileName;
                 InvokeUpdate(loadCABMapToolStripMenuItem, false);
-                await Task.Run(() => AssetsHelper.LoadCABMap(path));
                 InvokeUpdate(loadCABMapToolStripMenuItem, true);
+                TryOpenCatalog(new CatalogInput(Array.Empty<string>(), UnityVersion: specifyUnityVersion.Text, CabMapPath: path));
             }
         }
 
         private void clearConsoleToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            Console.Clear();
+            ClearDockedLog();
         }
 
         private async void buildAssetMapToolStripMenuItem_Click(object sender, EventArgs e)
@@ -2865,9 +3131,13 @@ namespace AnimeStudio.GUI
 
         private void loadAssetMapToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            assetBrowser = new AssetBrowser(this);
-            assetBrowser.Show();
+            using var dialog = new OpenFileDialog { Multiselect = false, Filter = "Asset Map (*.map;*.json)|*.map;*.json", Title = "Open Asset Map" };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                TryOpenCatalog(new CatalogInput(Array.Empty<string>(), dialog.FileName, UnityVersion: specifyUnityVersion.Text));
         }
+
+        internal void RelocateCatalogSources(CatalogInput input, string root)
+            => TryOpenCatalog(input with { SourceRoot = root });
 
         #region FMOD
         private void FMODinit()
@@ -2895,8 +3165,9 @@ namespace AnimeStudio.GUI
             if (ERRCHECK(result)) { return; }
         }
 
-        private void FMODreset()
+        private void FMODreset(bool keepAudioSource = false)
         {
+            ReleaseAudioPreview(keepAudioSource);
             timer.Stop();
             FMODprogressBar.Value = 0;
             FMODtimerLabel.Text = "0:00.0 / 0:00.0";
@@ -2906,8 +3177,8 @@ namespace AnimeStudio.GUI
             if (sound != null && sound.isValid())
             {
                 var result = sound.release();
-                ERRCHECK(result);
                 sound = null;
+                if (result != FMOD.RESULT.OK) Logger.Warning("FMOD sound release: " + result);
             }
         }
 
@@ -2940,7 +3211,7 @@ namespace AnimeStudio.GUI
 
                     if (FMODprogressBar.Value > 0)
                     {
-                        uint newms = FMODlenms / 1000 * (uint)FMODprogressBar.Value;
+                        uint newms = (uint)(FMODlenms * (long)FMODprogressBar.Value / 1000);
 
                         result = channel.setPosition(newms, FMOD.TIMEUNIT.MS);
                         if ((result != FMOD.RESULT.OK) && (result != FMOD.RESULT.ERR_INVALID_HANDLE))
@@ -3057,7 +3328,7 @@ namespace AnimeStudio.GUI
         {
             if (channel != null)
             {
-                uint newms = FMODlenms / 1000 * (uint)FMODprogressBar.Value;
+                uint newms = (uint)(FMODlenms * (long)FMODprogressBar.Value / 1000);
                 FMODtimerLabel.Text = $"{newms / 1000 / 60}:{newms / 1000 % 60}.{newms / 10 % 100}/{FMODlenms / 1000 / 60}:{FMODlenms / 1000 % 60}.{FMODlenms / 10 % 100}";
             }
         }
@@ -3071,7 +3342,7 @@ namespace AnimeStudio.GUI
         {
             if (channel != null)
             {
-                uint newms = FMODlenms / 1000 * (uint)FMODprogressBar.Value;
+                uint newms = (uint)(FMODlenms * (long)FMODprogressBar.Value / 1000);
 
                 var result = channel.setPosition(newms, FMOD.TIMEUNIT.MS);
                 if ((result != FMOD.RESULT.OK) && (result != FMOD.RESULT.ERR_INVALID_HANDLE))
@@ -3092,6 +3363,14 @@ namespace AnimeStudio.GUI
 
         private void timer_Tick(object sender, EventArgs e)
         {
+            if (audioPlayback?.DecodeError is { } decodeError)
+            {
+                FMODreset();
+                FMODstatusLabel.Text = "Decode failed";
+                audioDescription.Text = decodeError.Message;
+                StatusStripUpdate(decodeError.Message);
+                return;
+            }
             uint ms = 0;
             bool playing = false;
             bool paused = false;
@@ -3118,7 +3397,7 @@ namespace AnimeStudio.GUI
             }
 
             FMODtimerLabel.Text = $"{ms / 1000 / 60}:{ms / 1000 % 60}.{ms / 10 % 100} / {FMODlenms / 1000 / 60}:{FMODlenms / 1000 % 60}.{FMODlenms / 10 % 100}";
-            FMODprogressBar.Value = (int)(ms * 1000 / FMODlenms);
+            FMODprogressBar.Value = FMODlenms == 0 ? 0 : (int)Math.Min(1000, ms * 1000L / FMODlenms);
             FMODstatusLabel.Text = paused ? "Paused " : playing ? "Playing" : "Stopped";
 
             if (system != null && channel != null)
@@ -3143,20 +3422,23 @@ namespace AnimeStudio.GUI
         private void InitOpenTK()
         {
             ChangeGLSize(glControl.Size);
-            GL.ClearColor(System.Drawing.Color.CadetBlue);
+            GL.ClearColor(StudioUi.Canvas);
             pgmID = GL.CreateProgram();
             LoadShader("vs", ShaderType.VertexShader, pgmID, out int vsID);
             LoadShader("fs", ShaderType.FragmentShader, pgmID, out int fsID);
+            BindPreviewAttributes(pgmID);
             GL.LinkProgram(pgmID);
 
             pgmColorID = GL.CreateProgram();
             LoadShader("vs", ShaderType.VertexShader, pgmColorID, out vsID);
             LoadShader("fsColor", ShaderType.FragmentShader, pgmColorID, out fsID);
+            BindPreviewAttributes(pgmColorID);
             GL.LinkProgram(pgmColorID);
 
             pgmBlackID = GL.CreateProgram();
             LoadShader("vs", ShaderType.VertexShader, pgmBlackID, out vsID);
             LoadShader("fsBlack", ShaderType.FragmentShader, pgmBlackID, out fsID);
+            BindPreviewAttributes(pgmBlackID);
             GL.LinkProgram(pgmBlackID);
 
             attributeVertexPosition = GL.GetAttribLocation(pgmID, "vertexPosition");
@@ -3177,39 +3459,43 @@ namespace AnimeStudio.GUI
             GL.DeleteShader(address);
         }
 
-        private static void CreateVBO(out int vboAddress, OpenTK.Mathematics.Vector3[] data, int address)
+        private static void BindPreviewAttributes(int program)
+        {
+            GL.BindAttribLocation(program, 0, "vertexPosition");
+            GL.BindAttribLocation(program, 1, "normalDirection");
+            GL.BindAttribLocation(program, 2, "vertexColor");
+        }
+
+        private void CreateVBO(out int vboAddress, OpenTK.Mathematics.Vector3[] data, int address)
         {
             GL.GenBuffers(1, out vboAddress);
+            previewBuffers.Add(vboAddress);
             GL.BindBuffer(BufferTarget.ArrayBuffer, vboAddress);
             GL.BufferData(BufferTarget.ArrayBuffer,
                                     (IntPtr)(data.Length * OpenTK.Mathematics.Vector3.SizeInBytes),
                                     data,
-                                    BufferUsageHint.StaticDraw);
+                                    animationModel != null ? BufferUsageHint.DynamicDraw : BufferUsageHint.StaticDraw);
             GL.VertexAttribPointer(address, 3, VertexAttribPointerType.Float, false, 0, 0);
             GL.EnableVertexAttribArray(address);
         }
 
-        private static void CreateVBO(out int vboAddress, OpenTK.Mathematics.Vector4[] data, int address)
+        private void CreateVBO(out int vboAddress, OpenTK.Mathematics.Vector4[] data, int address)
         {
             GL.GenBuffers(1, out vboAddress);
+            previewBuffers.Add(vboAddress);
             GL.BindBuffer(BufferTarget.ArrayBuffer, vboAddress);
             GL.BufferData(BufferTarget.ArrayBuffer,
                                     (IntPtr)(data.Length * OpenTK.Mathematics.Vector4.SizeInBytes),
                                     data,
-                                    BufferUsageHint.StaticDraw);
+                                    animationModel != null && address == 4 ? BufferUsageHint.DynamicDraw : BufferUsageHint.StaticDraw);
             GL.VertexAttribPointer(address, 4, VertexAttribPointerType.Float, false, 0, 0);
             GL.EnableVertexAttribArray(address);
         }
 
-        private static void CreateVBO(out int vboAddress, Matrix4 data, int address)
-        {
-            GL.GenBuffers(1, out vboAddress);
-            GL.UniformMatrix4(address, false, ref data);
-        }
-
-        private static void CreateEBO(out int address, int[] data)
+        private void CreateEBO(out int address, int[] data)
         {
             GL.GenBuffers(1, out address);
+            previewBuffers.Add(address);
             GL.BindBuffer(BufferTarget.ElementArrayBuffer, address);
             GL.BufferData(BufferTarget.ElementArrayBuffer,
                             (IntPtr)(data.Length * sizeof(int)),
@@ -3217,25 +3503,39 @@ namespace AnimeStudio.GUI
                             BufferUsageHint.StaticDraw);
         }
 
+        private void ReleasePreviewBuffers()
+        {
+            if (!glControlLoaded) return;
+            glControl.MakeCurrent();
+            GL.DeleteVertexArray(vao);
+            vao = 0;
+            foreach (var buffer in previewBuffers) GL.DeleteBuffer(buffer);
+            previewBuffers.Clear();
+            previewPositionBuffer = previewNormalBuffer = previewTangentBuffer = 0;
+        }
+
         private void CreateVAO()
         {
-            GL.DeleteVertexArray(vao);
+            ReleasePreviewBuffers();
             GL.GenVertexArrays(1, out vao);
             GL.BindVertexArray(vao);
             CreateVBO(out var vboPositions, vertexData, attributeVertexPosition);
+            previewPositionBuffer = vboPositions;
             if (normalMode == 0)
             {
                 CreateVBO(out var vboNormals, normal2Data, attributeNormalDirection);
+                previewNormalBuffer = vboNormals;
             }
             else
             {
                 if (normalData != null)
+                {
                     CreateVBO(out var vboNormals, normalData, attributeNormalDirection);
+                    previewNormalBuffer = vboNormals;
+                }
             }
             CreateVBO(out var vboColors, colorData, attributeVertexColor);
-            CreateVBO(out var vboModelMatrix, modelMatrixData, uniformModelMatrix);
-            CreateVBO(out var vboViewMatrix, viewMatrixData, uniformViewMatrix);
-            CreateVBO(out var vboProjMatrix, projMatrixData, uniformProjMatrix);
+            AttachMaterialUVs();
             CreateEBO(out var eboElements, indiceData);
             GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
             GL.BindVertexArray(0);
@@ -3244,6 +3544,8 @@ namespace AnimeStudio.GUI
         private void ChangeGLSize(Size size)
         {
             GL.Viewport(0, 0, size.Width, size.Height);
+            if(previewCameraActive){projMatrixData=previewCamera.Projection(size.Width,size.Height);return;}
+            if(UpdateLobbyProjection(size))return;
 
             if (size.Width <= size.Height)
             {
@@ -3267,17 +3569,23 @@ namespace AnimeStudio.GUI
         {
             glControl.MakeCurrent();
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+            if (vao == 0) { glControl.SwapBuffers(); return; }
             GL.Enable(EnableCap.DepthTest);
             GL.DepthFunc(DepthFunction.Lequal);
             GL.BindVertexArray(vao);
+            var lobby = BeginLobbyFrame();
             if (wireFrameMode == 0 || wireFrameMode == 2)
             {
+                if (shadeMode == 0 && materialDraws.Length > 0) DrawMaterialModel();
+                else
+                {
                 GL.UseProgram(shadeMode == 0 ? pgmID : pgmColorID);
                 GL.UniformMatrix4(uniformModelMatrix, false, ref modelMatrixData);
                 GL.UniformMatrix4(uniformViewMatrix, false, ref viewMatrixData);
                 GL.UniformMatrix4(uniformProjMatrix, false, ref projMatrixData);
                 GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
                 GL.DrawElements(PrimitiveType.Triangles, indiceData.Length, DrawElementsType.UnsignedInt, 0);
+                }
             }
             //Wireframe
             if (wireFrameMode == 1 || wireFrameMode == 2)
@@ -3293,12 +3601,14 @@ namespace AnimeStudio.GUI
                 GL.Disable(EnableCap.PolygonOffsetLine);
             }
             GL.BindVertexArray(0);
+            if (lobby) lobbyRenderer.Present(0, glControl.ClientSize.Width, glControl.ClientSize.Height, lobbyPost.Checked);
             GL.Flush();
             glControl.SwapBuffers();
         }
 
         private void glControl_MouseWheel(object sender, MouseEventArgs e)
         {
+            if(CameraMouseWheel(e))return;
             if (glControl.Visible)
             {
                 viewMatrixData *= Matrix4.CreateScale(1 + e.Delta / 1000f);
@@ -3308,6 +3618,7 @@ namespace AnimeStudio.GUI
 
         private void glControl_MouseDown(object sender, MouseEventArgs e)
         {
+            if(CameraMouseDown(e))return;
             mdx = e.X;
             mdy = e.Y;
             if (e.Button == MouseButtons.Left)
@@ -3322,6 +3633,7 @@ namespace AnimeStudio.GUI
 
         private void glControl_MouseMove(object sender, MouseEventArgs e)
         {
+            if(CameraMouseMove(e))return;
             if (lmdown || rmdown)
             {
                 float dx = mdx - e.X;
@@ -3347,6 +3659,7 @@ namespace AnimeStudio.GUI
 
         private void glControl_MouseUp(object sender, MouseEventArgs e)
         {
+            CameraMouseUp(e);
             if (e.Button == MouseButtons.Left)
             {
                 lmdown = false;
@@ -3413,8 +3726,8 @@ namespace AnimeStudio.GUI
 
         private void gameSelectToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            gameSelector = new GameSelector(this);
-            gameSelector.ShowDialog();
+            using var selector = new GameSelector(this);
+            selector.ShowDialog(this);
         }
 
         private void editUnityCNKeysToolStripMenuItem_Click(object sender, EventArgs e)

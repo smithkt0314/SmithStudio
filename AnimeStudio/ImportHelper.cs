@@ -300,6 +300,26 @@ namespace AnimeStudio
             }
         }
 
+        public static FileReader ParsePgrHeader(FileReader reader)
+        {
+            // New PGR bundles carry a fixed 32-byte publisher header. Keep the
+            // compressed payload on its original stream and use bundle-relative offsets.
+            Span<byte> header = stackalloc byte[40];
+            reader.Position = 0;
+            int count = reader.BaseStream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            reader.Position = 0;
+            ReadOnlySpan<byte> marker = "HARUINKUROGAME"u8;
+            if (count < marker.Length || !header[..marker.Length].SequenceEqual(marker)) return reader;
+            if (count < header.Length || !header[32..40].SequenceEqual("UnityFS\0"u8))
+            {
+                reader.Dispose();
+                throw new InvalidDataException("PGR publisher header is truncated or its UnityFS bundle at offset 32 is invalid.");
+            }
+            var payload = new BoundedStream(reader.BaseStream, 32, reader.Length - 32);
+            try { return new FileReader(reader.FullPath, payload); }
+            catch { payload.Dispose(); throw; }
+        }
+
         public static FileReader ParseFakeHeader(FileReader reader)
         {
             Logger.Verbose($"Attempting to parse file {reader.FileName} with fake header");

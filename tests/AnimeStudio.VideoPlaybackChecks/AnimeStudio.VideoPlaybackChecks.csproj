@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+    <UiBuildDir Condition="'$(UiBuildDir)' == ''">../../dist/StudioHub/Unity</UiBuildDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="AnimeStudio.GUI"><HintPath>$(UiBuildDir)/AnimeStudio.GUI.dll</HintPath></Reference>
+    <Reference Include="AnimeStudio"><HintPath>$(UiBuildDir)/AnimeStudio.dll</HintPath></Reference>
+    <Reference Include="AnimeStudio.Utility"><HintPath>$(UiBuildDir)/AnimeStudio.Utility.dll</HintPath></Reference>
+    <Content Include="$(UiBuildDir)/media/**/*" Link="media/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(UiBuildDir)/vgmstream/**/*" Link="vgmstream/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(UiBuildDir)/AnimeStudio.FMOD.dll" Link="AnimeStudio.FMOD.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(UiBuildDir)/AnimeStudio.Ooz.dll" Link="AnimeStudio.Ooz.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

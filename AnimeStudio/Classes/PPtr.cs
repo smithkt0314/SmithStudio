@@ -51,14 +51,19 @@ namespace AnimeStudio
                 var assetsFileList = assetsManager.assetsFileList;
                 var assetsFileIndexCache = assetsManager.assetsFileIndexCache;
 
-                if (index == -2)
+                if (index == -2 || (index < 0 && assetsManager.LazyLoadObjects))
                 {
                     var m_External = assetsFile.m_Externals[m_FileID - 1];
                     var name = m_External.fileName;
                     if (!assetsFileIndexCache.TryGetValue(name, out index))
                     {
                         index = assetsFileList.FindIndex(x => x.fileName.Equals(name, StringComparison.OrdinalIgnoreCase));
-                        assetsFileIndexCache.Add(name, index);
+                        assetsFileIndexCache[name] = index;
+                    }
+                    if (index < 0 && assetsManager.LazyLoadObjects && assetsManager.LoadDependency?.Invoke(name) == true)
+                    {
+                        index = assetsFileList.FindIndex(x => x.fileName.Equals(name, StringComparison.OrdinalIgnoreCase));
+                        assetsFileIndexCache[name] = index;
                     }
                 }
 
@@ -76,7 +81,7 @@ namespace AnimeStudio
         {
             if (TryGetAssetsFile(out var sourceFile))
             {
-                if (sourceFile.ObjectsDic.TryGetValue(m_PathID, out var obj))
+                if (sourceFile.TryGetObject(m_PathID, out var obj))
                 {
                     if (obj is T variable)
                     {
@@ -94,7 +99,7 @@ namespace AnimeStudio
         {
             if (TryGetAssetsFile(out var sourceFile))
             {
-                if (sourceFile.ObjectsDic.TryGetValue(m_PathID, out var obj))
+                if (sourceFile.TryGetObject(m_PathID, out var obj))
                 {
                     if (obj is T2 variable)
                     {

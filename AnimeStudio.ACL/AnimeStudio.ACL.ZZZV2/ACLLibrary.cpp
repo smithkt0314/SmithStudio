@@ -1,4 +1,4 @@
-//MIT License
+﻿//MIT License
 //
 //Copyright(c) 2024 Razmoth
 //
@@ -467,3 +467,6 @@ AS_API(void) Dispose(decompressed_clip& out)
 	out.times = nullptr;
 	out.times_count = 0;
 }
+
+// Managed callers check this before invoking the sized-buffer entry point.
+AS_API(int) GetDecompressAbiVersion() { return 2; }

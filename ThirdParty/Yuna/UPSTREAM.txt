@@ -1,0 +1,25 @@
+Yuna DataPack, SCT, DB and SCSP format readers adapted from:
+https://github.com/cznrip/ChaosZeroNightmare-AssetRipper
+MIT License, Copyright (c) 2025 akioukun. See Yuna-LICENSE.txt.
+
+Reference revision: 4658e6b1365d39bd6672adea9204fc8ad4fea4f4
+Format source locations: archive/DataPackArchive.cpp,
+core/Crypto.hpp, core/Compression.hpp, parsers/SctParser.cpp,
+parsers/DbParser.cpp and parsers/ScspParser.cpp.
+SmithStudio uses its own managed, read-only segmented reader and strict bounds
+checking. No upstream executable is downloaded or launched at runtime.
+
+Texture decoding uses the existing Kyaru.Texture2DDecoder packages (MIT):
+https://github.com/KiruyaMomochi/Texture2DDecoder
+
+SCSP converter sources in Converter/ are MIT upstream code with local changes:
+- Accept an already validated/decompressed input from the managed reader.
+- Replace unchecked optional scalar dereferences with checked reads.
+- Reject truncated arrays; preserve event timelines with their time/name references.
+- Read early format-3 mesh skin references at their original 32-bit width.
+- Preserve compiled mesh UVs in _yunaUVs for exact atlas mapping in the preview.
+The converter runs as a bundled local child process with a 30-second timeout;
+its sources are built by AnimeStudio.Yuna.Native/build.ps1 (no runtime downloads).
+JSON for Modern C++ 3.12.0 (MIT), Copyright 2013-2025 Niels Lohmann:
+https://github.com/nlohmann/json/tree/v3.12.0
+See nlohmann-json-LICENSE.txt.

@@ -1,0 +1,2 @@
+https://github.com/EsotericSoftware/spine-runtimes/tree/ee2a10936a103ac187d74f7709f855653e923eae/spine-csharp
+Local changes: SkeletonBinary.cs uses ReadExactly for fixed-width values, and falls back to the 3.x header reader when the 4.x version string is null/empty.

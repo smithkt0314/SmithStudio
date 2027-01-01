@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Text;
 using System.Security.Cryptography;
 
@@ -10,6 +10,7 @@ namespace AnimeStudio
         private const string ManjuuSignature = "#$manjuuunity*!@";
 
         private static ICryptoTransform Encryptor;
+        private static string encryptorKey;
 
         public byte[] Index = new byte[0x10];
         public byte[] Sub = new byte[0x10];
@@ -48,28 +49,11 @@ namespace AnimeStudio
 
         }
 
-        public static bool SetKey(Entry entry)
-        {
-            Logger.Verbose($"Initializing decryptor with key {entry.Key}");
-            try
-            {
-                using var aes = Aes.Create();
-                aes.Mode = CipherMode.ECB;
-                aes.Key = Convert.FromHexString(entry.Key);
-
-                Encryptor = aes.CreateEncryptor();
-                Logger.Verbose($"Decryptor initialized !!");
-            }
-            catch (Exception e)
-            {
-                Logger.Error($"[UnityCN] Invalid key !!\n{e.Message}");
-                return false;
-            }
-            return true;
-        }
+        public static bool SetKey(Entry entry) => SetKey(entry.Key);
 
         public static bool SetKey(string Key)
         {
+            if (Encryptor != null && string.Equals(encryptorKey, Key, StringComparison.OrdinalIgnoreCase)) return true;
 
             Logger.Verbose($"Initializing decryptor with key {Key}");
             try
@@ -78,7 +62,11 @@ namespace AnimeStudio
                 aes.Mode = CipherMode.ECB;
                 aes.Key = Convert.FromHexString(Key);
 
-                Encryptor = aes.CreateEncryptor();
+                var replacement = aes.CreateEncryptor();
+                var previous = Encryptor;
+                Encryptor = replacement;
+                encryptorKey = Key;
+                previous?.Dispose();
 
                 Logger.Verbose($"Decryptor initialized !!");
             }

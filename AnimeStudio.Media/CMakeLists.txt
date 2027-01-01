@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.20)
+project(AnimeStudioVideo C)
+set(FFMPEG_ROOT "" CACHE PATH "FFmpeg shared SDK")
+add_library(AnimeStudio.Video SHARED video.c)
+target_include_directories(AnimeStudio.Video PRIVATE "${FFMPEG_ROOT}/include")
+foreach(codec avformat avcodec avutil swscale)
+    target_link_libraries(AnimeStudio.Video PRIVATE "${FFMPEG_ROOT}/lib/${codec}.lib")
+endforeach()
+target_compile_definitions(AnimeStudio.Video PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_options(AnimeStudio.Video PRIVATE /utf-8)
+

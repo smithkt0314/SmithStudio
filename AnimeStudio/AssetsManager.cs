@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
@@ -16,6 +16,11 @@ namespace AnimeStudio
         public bool Silent = false;
         public bool SkipProcess = false;
         public bool ResolveDependencies = false;
+        /// <summary>Budget for retained decompressed Unity bundle buffers, excluding parsed objects.</summary>
+        public long BundleMemoryBudget { get; set; } = 256L * 1024 * 1024;
+        private long retainedBundleMemoryBytes;
+        public bool LazyLoadObjects { get; set; }
+        public Func<string, bool> LoadDependency { get; set; }
         public string SpecifyUnityVersion;
         /// <summary>
         /// Invoked after each bundle/CAB group is loaded from a multi-bundle block.
@@ -42,6 +47,7 @@ namespace AnimeStudio
             public String Source { get; set; }
             public ClassIDType Type { get; set; }
             public String Name { get; set; }
+            public string Container { get; set; }
             public long PathID { get; set; }
             public long Offset { get; set; } = -1;
         }
@@ -129,6 +135,11 @@ namespace AnimeStudio
             if (sourceFile == null || avatarPointer.m_FileID > sourceFile.m_Externals.Count)
                 return false;
 
+            // Catalog sessions resolve CABs from their own index. Let that path
+            // load/parse the Avatar before falling back to the global CAB map.
+            if (LazyLoadObjects && avatarPointer.TryGet(out _))
+                return true;
+
             var cabName = sourceFile.m_Externals[avatarPointer.m_FileID - 1].fileName;
             var loadedAvatarFile = assetsFileList.FirstOrDefault(file =>
                 string.Equals(file.fileName, cabName, StringComparison.OrdinalIgnoreCase));
@@ -188,25 +199,32 @@ namespace AnimeStudio
             }
 
             Progress.Reset();
-            //use a for loop because list size can change
-            for (var i = 0; i < importFiles.Count; i++)
+            try
             {
-                LoadFile(importFiles[i]);
-                Progress.Report(i + 1, importFiles.Count);
-                if (tokenSource.IsCancellationRequested)
+                // Dependencies can append to importFiles during loading.
+                for (var i = 0; i < importFiles.Count; i++)
                 {
-                    Logger.Info("Loading files has been aborted !!");
-                    break;
+                    LoadFile(importFiles[i]);
+                    Progress.Report(i + 1, importFiles.Count);
+                    if (tokenSource.IsCancellationRequested)
+                    {
+                        Logger.Info("Loading files has been aborted !!");
+                        break;
+                    }
                 }
             }
+            finally
+            {
+                // A missing source must not poison every subsequent load with
+                // the failed source left at the front of the import queue.
+                importFiles.Clear();
+                importFilesHash.Clear();
+                noexistFiles.Clear();
+                assetsFileListHash.Clear();
+                AssetsHelper.ClearOffsets();
+            }
 
-            importFiles.Clear();
-            importFilesHash.Clear();
-            noexistFiles.Clear();
-            assetsFileListHash.Clear();
-            AssetsHelper.ClearOffsets();
-
-            if (!SkipProcess)
+            if (!SkipProcess && !LazyLoadObjects)
             {
                 ReadAssets();
                 ProcessAssets();
@@ -249,14 +267,19 @@ namespace AnimeStudio
 
         private bool LoadAfkJourneyLpakFile(string fullName)
         {
-            var chunks = AFKJourneyUtils.ScanLpakUnityFsChunks(fullName);
+            return LoadEmbeddedUnityFs(fullName, "AFK Journey lpak");
+        }
+
+        private bool LoadEmbeddedUnityFs(string fullName, string format)
+        {
+            var chunks = AFKJourneyUtils.ScanUnityFsChunks(fullName, tokenSource.Token);
             if (chunks.Count == 0)
             {
-                Logger.Warning($"AFK Journey lpak {fullName} did not contain valid UnityFS chunks. Falling back to normal loading.");
+                if (!Silent) Logger.Warning($"{format} {fullName} did not contain valid UnityFS chunks.");
                 return false;
             }
 
-            Logger.Info($"Loading AFK Journey lpak {fullName} ({chunks.Count} UnityFS chunks)");
+            Logger.Info($"Loading {format} {fullName} ({chunks.Count} UnityFS chunks)");
             try
             {
                 using var stream = File.Open(fullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -265,7 +288,7 @@ namespace AnimeStudio
                 {
                     var chunk = chunks[i];
                     var chunkPath = AFKJourneyUtils.GetLpakChunkVirtualPath(fullName, chunk);
-                    Logger.Verbose($"Loading AFK Journey lpak chunk {i + 1}/{chunks.Count} at 0x{chunk.Offset:X8}, size 0x{chunk.Size:X8}");
+                    Logger.Verbose($"Loading {format} chunk {i + 1}/{chunks.Count} at 0x{chunk.Offset:X8}, size 0x{chunk.Size:X8}");
                     var chunkStream = new BoundedStream(stream, chunk.Offset, chunk.Size, leaveOpen: true);
                     var reader = new FileReader(chunkPath, chunkStream);
                     LoadGameBlockFile(reader, fullName, chunk.Offset, false);
@@ -274,7 +297,7 @@ namespace AnimeStudio
             }
             catch (Exception e)
             {
-                Logger.Error($"Error while reading AFK Journey lpak {fullName}", e);
+                Logger.Error($"Error while reading {format} {fullName}", e);
             }
 
             return true;
@@ -317,6 +340,23 @@ namespace AnimeStudio
 
             switch (reader.FileType)
             {
+                case FileType.YiRenBundle:
+                    using (reader)
+                    {
+                        if (Game.Type != GameType.YiRenZhiXia) break;
+                        var container = YiRenCatalog.Parse(reader.BaseStream);
+                        if (!container.Valid) throw new InvalidDataException(container.Message);
+                        if (container.DirectAsset)
+                        {
+                            var stream = new BoundedStream(File.OpenRead(reader.FullPath), 32, reader.BaseStream.Length - 32);
+                            FileReader payload;
+                            try { payload = new FileReader(reader.FullPath, stream); }
+                            catch { stream.Dispose(); throw; }
+                            LoadAssetsFromMemory(payload, reader.FullPath, originalOffset: 32);
+                        }
+                        else LoadEmbeddedUnityFs(reader.FullPath, "YiRenZhiXia");
+                    }
+                    break;
                 case FileType.AssetsFile:
                     LoadAssetsFile(reader);
                     break;
@@ -342,6 +382,10 @@ namespace AnimeStudio
                 case FileType.MhyFile:
                     LoadGameBlockFile(reader);
                     break;
+                default:
+                    // Loose audio/video and other unsupported files are not cached.
+                    reader.Dispose();
+                    break;
             }
         }
 
@@ -355,7 +399,7 @@ namespace AnimeStudio
                     var assetsFile = new SerializedFile(reader, this);
                     CheckStrippedVersion(assetsFile);
                     assetsFileList.Add(assetsFile);
-                    assetsFileIndexCache.Add(assetsFile.fileName, assetsFileList.Count - 1);
+                    assetsFileIndexCache[assetsFile.fileName] = assetsFileList.Count - 1;
                     assetsFileListHash.Add(assetsFile.fileName);
 
                     // External lookup does recursive Directory.GetFiles scans. Skip it when
@@ -428,7 +472,7 @@ namespace AnimeStudio
                     }
                     CheckStrippedVersion(assetsFile);
                     assetsFileList.Add(assetsFile);
-                    assetsFileIndexCache.Add(assetsFile.fileName, assetsFileList.Count - 1);
+                    assetsFileIndexCache[assetsFile.fileName] = assetsFileList.Count - 1;
                     assetsFileListHash.Add(assetsFile.fileName);
                 }
                 catch (Exception e)
@@ -536,6 +580,11 @@ namespace AnimeStudio
             }
         }
 
+        private Stream CreateArchiveBuffer() => SkipProcess || LazyLoadObjects
+            ? new FileStream(Path.Combine(Path.GetTempPath(), "AnimeStudio-archive-" + Guid.NewGuid().ToString("N")), FileMode.CreateNew,
+                FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, 65536, FileOptions.DeleteOnClose)
+            : new MemoryStream();
+
         private void LoadZipFile(FileReader reader)
         {
             Logger.Info("Loading " + reader.FileName);
@@ -566,9 +615,10 @@ namespace AnimeStudio
                     Logger.Verbose("Merge split files and load the result");
                     foreach (string basePath in splitFiles)
                     {
+                        Stream splitStream = null;
                         try
                         {
-                            Stream splitStream = new MemoryStream();
+                            splitStream = CreateArchiveBuffer();
                             int i = 0;
                             while (true)
                             {
@@ -584,10 +634,12 @@ namespace AnimeStudio
                             splitStream.Seek(0, SeekOrigin.Begin);
                             FileReader entryReader = new FileReader(basePath, splitStream);
                             entryReader = entryReader.PreProcessing(Game);
+                            splitStream = null; // The FileReader/manager now owns the backing file.
                             LoadFile(entryReader);
                         }
                         catch (Exception e)
                         {
+                            splitStream?.Dispose();
                             Logger.Error($"Error while reading zip split file {basePath}", e);
                         }
                     }
@@ -596,11 +648,13 @@ namespace AnimeStudio
                     Logger.Verbose($"Found {archive.Entries.Count} entries"); 
                     foreach (ZipArchiveEntry entry in archive.Entries)
                     {
+                        if (string.IsNullOrEmpty(entry.Name) || entry.Name.Contains(".split")) continue;
+                        Stream streamReader = null;
                         try
                         {
                             string dummyPath = Path.Combine(Path.GetDirectoryName(reader.FullPath), reader.FileName, entry.FullName);
                             Logger.Verbose("Create a new stream to store the deflated stream in and keep the data for later extraction");
-                            Stream streamReader = new MemoryStream();
+                            streamReader = CreateArchiveBuffer();
                             using (Stream entryStream = entry.Open())
                             {
                                 entryStream.CopyTo(streamReader);
@@ -609,7 +663,7 @@ namespace AnimeStudio
 
                             FileReader entryReader = new FileReader(dummyPath, streamReader);
                             entryReader = entryReader.PreProcessing(Game);
-                            LoadFile(entryReader);
+                            streamReader = null; // Ownership transfers to FileReader/manager.
                             if (entryReader.FileType == FileType.ResourceFile)
                             {
                                 entryReader.Position = 0;
@@ -619,9 +673,11 @@ namespace AnimeStudio
                                     entryReader.Dispose();
                                 }
                             }
+                            else LoadFile(entryReader);
                         }
                         catch (Exception e)
                         {
+                            streamReader?.Dispose();
                             Logger.Error($"Error while reading zip entry {entry.FullName}", e);
                         }
                     }
@@ -709,7 +765,9 @@ namespace AnimeStudio
                 {
                     case FileType.ENCRFile:
                     case FileType.BundleFile:
-                        file = new BundleFile(reader, Game);
+                        var bundle = new BundleFile(reader, Game, Math.Max(0, BundleMemoryBudget - retainedBundleMemoryBytes));
+                        retainedBundleMemoryBytes += bundle.InMemorySize;
+                        file = bundle;
                         break;
                     case FileType.Blb3File:
                         file = new Blb3File(reader, reader.FullPath);
@@ -835,6 +893,7 @@ namespace AnimeStudio
             resourceFileReaders.Clear();
 
             assetsFileIndexCache.Clear();
+            retainedBundleMemoryBytes = 0;
         }
 
         public void Clear()
@@ -847,6 +906,83 @@ namespace AnimeStudio
 
             tokenSource.Dispose();
             tokenSource = new CancellationTokenSource();
+        }
+
+        private Object CreateObject(ObjectReader objectReader)
+        {
+            return objectReader.type switch
+            {
+                ClassIDType.Animation when ClassIDType.Animation.CanParse() => new Animation(objectReader),
+                ClassIDType.AnimationClip when ClassIDType.AnimationClip.CanParse() => new AnimationClip(objectReader),
+                ClassIDType.Animator when ClassIDType.Animator.CanParse() => new Animator(objectReader),
+                ClassIDType.AnimatorController when ClassIDType.AnimatorController.CanParse() => new AnimatorController(objectReader),
+                ClassIDType.AnimatorOverrideController when ClassIDType.AnimatorOverrideController.CanParse() => new AnimatorOverrideController(objectReader),
+                ClassIDType.AssetBundle when ClassIDType.AssetBundle.CanParse() => new AssetBundle(objectReader),
+                ClassIDType.AudioClip when ClassIDType.AudioClip.CanParse() => new AudioClip(objectReader),
+                ClassIDType.Avatar when ClassIDType.Avatar.CanParse() || Game?.Type.IsZZZ() == true => new Avatar(objectReader),
+                ClassIDType.Font when ClassIDType.Font.CanParse() => new Font(objectReader),
+                ClassIDType.GameObject when ClassIDType.GameObject.CanParse() => new GameObject(objectReader),
+                ClassIDType.IndexObject when ClassIDType.IndexObject.CanParse() => new IndexObject(objectReader),
+                ClassIDType.Material when ClassIDType.Material.CanParse() => new Material(objectReader),
+                ClassIDType.Mesh when ClassIDType.Mesh.CanParse() => new Mesh(objectReader),
+                ClassIDType.MeshFilter when ClassIDType.MeshFilter.CanParse() => new MeshFilter(objectReader),
+                ClassIDType.MeshRenderer when ClassIDType.MeshRenderer.CanParse() => new MeshRenderer(objectReader),
+                ClassIDType.MiHoYoBinData when ClassIDType.MiHoYoBinData.CanParse() => new MiHoYoBinData(objectReader),
+                ClassIDType.MonoBehaviour when ClassIDType.MonoBehaviour.CanParse() => new MonoBehaviour(objectReader),
+                ClassIDType.MonoScript when ClassIDType.MonoScript.CanParse() => new MonoScript(objectReader),
+                ClassIDType.MovieTexture when ClassIDType.MovieTexture.CanParse() => new MovieTexture(objectReader),
+                ClassIDType.PlayerSettings when ClassIDType.PlayerSettings.CanParse() => new PlayerSettings(objectReader),
+                ClassIDType.RectTransform when ClassIDType.RectTransform.CanParse() => new RectTransform(objectReader),
+                ClassIDType.Shader when ClassIDType.Shader.CanParse() => new Shader(objectReader),
+                ClassIDType.SkinnedMeshRenderer when ClassIDType.SkinnedMeshRenderer.CanParse() => new SkinnedMeshRenderer(objectReader),
+                ClassIDType.Sprite when ClassIDType.Sprite.CanParse() => new Sprite(objectReader),
+                ClassIDType.SpriteAtlas when ClassIDType.SpriteAtlas.CanParse() => new SpriteAtlas(objectReader),
+                ClassIDType.TextAsset when ClassIDType.TextAsset.CanParse() => new TextAsset(objectReader),
+                ClassIDType.Texture2D when ClassIDType.Texture2D.CanParse() => new Texture2D(objectReader),
+                ClassIDType.Transform when ClassIDType.Transform.CanParse() => new Transform(objectReader),
+                ClassIDType.VideoClip when ClassIDType.VideoClip.CanParse() => new VideoClip(objectReader),
+                ClassIDType.ResourceManager when ClassIDType.ResourceManager.CanParse() => new ResourceManager(objectReader),
+                ClassIDType.NapAssetBundleIndexAsset when ClassIDType.NapAssetBundleIndexAsset.CanParse() => new NapAssetBundleIndexAsset(objectReader),
+                _ => new Object(objectReader),
+            };
+        }
+
+        internal Object ReadObject(SerializedFile file, ObjectInfo info)
+        {
+            var obj = CreateObject(new ObjectReader(file.reader, file, info, Game));
+            // Register before resolving components so circular GameObject references work.
+            file.AddObject(obj);
+            if (obj is GameObject go)
+            {
+                foreach (var pointer in go.m_Components)
+                {
+                    if (!pointer.TryGet(out var component)) continue;
+                    switch (component)
+                    {
+                        case Transform value: go.m_Transform = value; break;
+                        case MeshRenderer value: go.m_MeshRenderer = value; break;
+                        case MeshFilter value: go.m_MeshFilter = value; break;
+                        case SkinnedMeshRenderer value: go.m_SkinnedMeshRenderer = value; break;
+                        case Animator value: go.m_Animator = value; break;
+                        case Animation value: go.m_Animation = value; break;
+                    }
+                }
+            }
+            else if (obj is Sprite sprite && sprite.m_SpriteAtlas.IsNull)
+            {
+                // Legacy sprites can rely on the atlas's packed list rather than a
+                // back pointer. Inspect local atlases without materializing every sprite.
+                foreach (var atlasInfo in file.m_Objects.Where(i => i.classID == (int)ClassIDType.SpriteAtlas))
+                {
+                    if (file.TryGetObject(atlasInfo.m_PathID, out var value) && value is SpriteAtlas atlas
+                        && atlas.m_PackedSprites.Any(p => p.m_FileID == 0 && p.m_PathID == sprite.m_PathID))
+                    {
+                        sprite.m_SpriteAtlas.Set(atlas);
+                        break;
+                    }
+                }
+            }
+            return obj;
         }
 
         private void ReadAssets()
@@ -868,41 +1004,7 @@ namespace AnimeStudio
                     var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objectInfo, Game);
                     try
                     {
-                        Object obj = objectReader.type switch
-                        {
-                            ClassIDType.Animation when ClassIDType.Animation.CanParse() => new Animation(objectReader),
-                            ClassIDType.AnimationClip when ClassIDType.AnimationClip.CanParse() => new AnimationClip(objectReader),
-                            ClassIDType.Animator when ClassIDType.Animator.CanParse() => new Animator(objectReader),
-                            ClassIDType.AnimatorController when ClassIDType.AnimatorController.CanParse() => new AnimatorController(objectReader),
-                            ClassIDType.AnimatorOverrideController when ClassIDType.AnimatorOverrideController.CanParse() => new AnimatorOverrideController(objectReader),
-                            ClassIDType.AssetBundle when ClassIDType.AssetBundle.CanParse() => new AssetBundle(objectReader),
-                            ClassIDType.AudioClip when ClassIDType.AudioClip.CanParse() => new AudioClip(objectReader),
-                            ClassIDType.Avatar when ClassIDType.Avatar.CanParse() || Game?.Type.IsZZZ() == true => new Avatar(objectReader),
-                            ClassIDType.Font when ClassIDType.Font.CanParse() => new Font(objectReader),
-                            ClassIDType.GameObject when ClassIDType.GameObject.CanParse() => new GameObject(objectReader),
-                            ClassIDType.IndexObject when ClassIDType.IndexObject.CanParse() => new IndexObject(objectReader),
-                            ClassIDType.Material when ClassIDType.Material.CanParse() => new Material(objectReader),
-                            ClassIDType.Mesh when ClassIDType.Mesh.CanParse() => new Mesh(objectReader),
-                            ClassIDType.MeshFilter when ClassIDType.MeshFilter.CanParse() => new MeshFilter(objectReader),
-                            ClassIDType.MeshRenderer when ClassIDType.MeshRenderer.CanParse() => new MeshRenderer(objectReader),
-                            ClassIDType.MiHoYoBinData when ClassIDType.MiHoYoBinData.CanParse() => new MiHoYoBinData(objectReader),
-                            ClassIDType.MonoBehaviour when ClassIDType.MonoBehaviour.CanParse() => new MonoBehaviour(objectReader),
-                            ClassIDType.MonoScript when ClassIDType.MonoScript.CanParse() => new MonoScript(objectReader),
-                            ClassIDType.MovieTexture when ClassIDType.MovieTexture.CanParse() => new MovieTexture(objectReader),
-                            ClassIDType.PlayerSettings when ClassIDType.PlayerSettings.CanParse() => new PlayerSettings(objectReader),
-                            ClassIDType.RectTransform when ClassIDType.RectTransform.CanParse() => new RectTransform(objectReader),
-                            ClassIDType.Shader when ClassIDType.Shader.CanParse() => new Shader(objectReader),
-                            ClassIDType.SkinnedMeshRenderer when ClassIDType.SkinnedMeshRenderer.CanParse() => new SkinnedMeshRenderer(objectReader),
-                            ClassIDType.Sprite when ClassIDType.Sprite.CanParse() => new Sprite(objectReader),
-                            ClassIDType.SpriteAtlas when ClassIDType.SpriteAtlas.CanParse() => new SpriteAtlas(objectReader),
-                            ClassIDType.TextAsset when ClassIDType.TextAsset.CanParse() => new TextAsset(objectReader),
-                            ClassIDType.Texture2D when ClassIDType.Texture2D.CanParse() => new Texture2D(objectReader),
-                            ClassIDType.Transform when ClassIDType.Transform.CanParse() => new Transform(objectReader),
-                            ClassIDType.VideoClip when ClassIDType.VideoClip.CanParse() => new VideoClip(objectReader),
-                            ClassIDType.ResourceManager when ClassIDType.ResourceManager.CanParse() => new ResourceManager(objectReader),
-                            ClassIDType.NapAssetBundleIndexAsset when ClassIDType.NapAssetBundleIndexAsset.CanParse() => new NapAssetBundleIndexAsset(objectReader),
-                            _ => new Object(objectReader),
-                        };
+                        Object obj = CreateObject(objectReader);
                         assetsFile.AddObject(obj);
                     }
                     catch (Exception e)

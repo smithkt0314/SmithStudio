@@ -86,6 +86,14 @@ namespace AnimeStudio
         [Key(6)]
         public long Offset { get; set; } = -1;
 
+        // Folder catalogs retain these descriptors instead of parsed Unity objects.
+        // They are not part of the existing AssetMap wire format.
+        [IgnoreMember, Newtonsoft.Json.JsonIgnore]
+        public string SerializedFileName;
+
+        [IgnoreMember, Newtonsoft.Json.JsonIgnore]
+        public long SerializedSize;
+
         private string GetPropertyValue(string propertyName)
         {
             return propertyName switch

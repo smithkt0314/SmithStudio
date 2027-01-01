@@ -6,16 +6,17 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace AnimeStudio.GUI
 {
     internal static class Exporter
     {
-        public static bool ExportVirtualAsset(AssetItem item, string exportPath, ExportType exportType)
+        public static bool ExportVirtualAsset(AssetItem item, string exportPath, ExportType exportType, CancellationToken token = default)
         {
             return exportType switch
             {
-                ExportType.Convert => ExportVirtualConvertFile(item, exportPath),
+                ExportType.Convert => ExportVirtualConvertFile(item, exportPath, token),
                 ExportType.Raw => ExportVirtualRawFile(item, exportPath),
                 ExportType.Dump => ExportVirtualDumpFile(item, exportPath),
                 ExportType.JSON => ExportVirtualJsonFile(item, exportPath),
@@ -23,10 +24,18 @@ namespace AnimeStudio.GUI
             };
         }
 
-        private static bool ExportVirtualConvertFile(AssetItem item, string exportPath)
+        private static bool ExportVirtualConvertFile(AssetItem item, string exportPath, CancellationToken token)
         {
             switch (item.Type)
             {
+                case ClassIDType.AssetBundle:
+                case ClassIDType.DefaultAsset:
+                case ClassIDType.VideoClip:
+                    return ExportVirtualRawFile(item, exportPath);
+                case ClassIDType.AudioClip:
+                    return Properties.Settings.Default.convertAudio
+                        ? ExportVgmAudio(item, exportPath, token) ?? throw new NotSupportedException("이 오디오는 vgmstream WAV 변환을 지원하지 않습니다. Raw로 원본을 내보낼 수 있습니다.")
+                        : ExportVirtualRawFile(item, exportPath);
                 case ClassIDType.Texture2D:
                     return AFKJourneyUtils.DecodeDxtFile(item.ExternalPath, Path.Combine(exportPath, item.Text)) != null;
                 case ClassIDType.TextAsset:
@@ -43,6 +52,8 @@ namespace AnimeStudio.GUI
         private static bool ExportVirtualRawFile(AssetItem item, string exportPath)
         {
             var extension = Path.GetExtension(item.ExternalPath);
+            if (item.Type == ClassIDType.VideoClip && extension.Length == 0 && item.Text.EndsWith(".usm", StringComparison.OrdinalIgnoreCase))
+                extension = ".usm";
             if (!TryExportFile(exportPath, item, string.IsNullOrEmpty(extension) ? ".dat" : extension, out var rawPath))
                 return false;
             File.Copy(item.ExternalPath, rawPath, overwrite: false);
@@ -184,12 +195,10 @@ namespace AnimeStudio.GUI
             }
         }
 
-        public static bool ExportAudioClip(AssetItem item, string exportPath)
+        public static bool ExportAudioClip(AssetItem item, string exportPath, CancellationToken token = default)
         {
             var m_AudioClip = (AudioClip)item.Asset;
-            var m_AudioData = m_AudioClip.m_AudioData.GetData();
-            if (m_AudioData == null || m_AudioData.Length == 0)
-                return false;
+            if (Properties.Settings.Default.convertAudio && ExportVgmAudio(item, exportPath, token) is { } converted) return converted;
             var converter = new AudioClipConverter(m_AudioClip);
             if (Properties.Settings.Default.convertAudio && converter.IsSupport)
             {
@@ -204,9 +213,37 @@ namespace AnimeStudio.GUI
             {
                 if (!TryExportFile(exportPath, item, converter.GetExtensionName(), out var exportFullPath))
                     return false;
-                File.WriteAllBytes(exportFullPath, m_AudioData);
+                m_AudioClip.m_AudioData.WriteData(exportFullPath);
             }
             return true;
+        }
+
+        private static bool? ExportVgmAudio(AssetItem item, string destination, CancellationToken token)
+        {
+            using var input = item.IsVirtual ? AudioInput.FromFile(item.ExternalPath)
+                : item.Asset is AudioClip clip ? AudioInput.FromClip(clip, token)
+                : AudioInput.FromTextAsset((TextAsset)item.Asset, token);
+            VgmAudioDecoder opened;
+            try { opened = new VgmAudioDecoder(input.Path); }
+            catch (Exception error) when (error is NotSupportedException or DllNotFoundException)
+            { if (item.IsVirtual) throw; return null; }
+            using var first = opened;
+            var count = Math.Max(1, first.Info.SubsongCount);
+            if (count == 1)
+            {
+                if (!TryExportFile(destination, item, ".wav", out var output)) return false;
+                first.ExportWave(output, token); return true;
+            }
+            first.Dispose();
+            var exported = false;
+            for (int index = 1; index <= count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!TryExportFile(destination, item, $"_{index:0000}.wav", out var output)) continue;
+                using var decoder = new VgmAudioDecoder(input.Path, index);
+                decoder.ExportWave(output, token); exported = true;
+            }
+            return exported;
         }
 
         public static bool ExportShader(AssetItem item, string exportPath)
@@ -219,8 +256,11 @@ namespace AnimeStudio.GUI
             return true;
         }
 
-        public static bool ExportTextAsset(AssetItem item, string exportPath)
+        public static bool ExportTextAsset(AssetItem item, string exportPath, CancellationToken token = default)
         {
+            if ((AudioFileFormats.IsAudioPath(item.Text) || AudioFileFormats.DetectExtension(((TextAsset)item.Asset).m_Script) != null) && Properties.Settings.Default.convertAudio
+                && ExportVgmAudio(item, exportPath, token) is { } audioResult) return audioResult;
+            if (ExportSpine(item, exportPath, token) is { } spineResult) return spineResult;
             var m_TextAsset = (TextAsset)(item.Asset);
             var extension = ".txt";
             if (Properties.Settings.Default.restoreExtensionName)
@@ -236,11 +276,12 @@ namespace AnimeStudio.GUI
             return true;
         }
 
-        public static bool ExportMonoBehaviour(AssetItem item, string exportPath)
+        public static bool ExportMonoBehaviour(AssetItem item, string exportPath, CancellationToken token = default)
         {
+            var m_MonoBehaviour = (MonoBehaviour)item.Asset;
+            if (ExportSpine(item, exportPath, token) is { } spineResult) return spineResult;
             if (!TryExportFile(exportPath, item, ".json", out var exportFullPath))
                 return false;
-            var m_MonoBehaviour = (MonoBehaviour)item.Asset;
             var type = m_MonoBehaviour.ToType();
             if (type == null)
             {
@@ -249,6 +290,16 @@ namespace AnimeStudio.GUI
             }
             var str = JsonConvert.SerializeObject(type, Formatting.Indented);
             File.WriteAllText(exportFullPath, str);
+            return true;
+        }
+
+        private static bool? ExportSpine(AssetItem item, string exportPath, CancellationToken token)
+        {
+            var skeleton = SpineSkeletonExporter.ResolveSkeletonData(item.Asset, token);
+            if (skeleton == null) return null;
+            Logger.Info($"Spine export: selected={item.Text} PathID={item.m_PathID}; SkeletonData={skeleton.Name} PathID={skeleton.m_PathID}");
+            if (!TryExportFolder(exportPath, new AssetItem(skeleton) { Text = skeleton.Name }, out var directory)) return false;
+            SpineSkeletonExporter.Export(skeleton, directory, token);
             return true;
         }
 
@@ -608,7 +659,12 @@ namespace AnimeStudio.GUI
 
         private static void ExportFbx(IImported convert, string exportPath)
         {
-            var exportOptions = new Fbx.ExportOptions()
+            ModelExporter.ExportFbx(exportPath, convert, GetFbxOptions());
+        }
+
+        internal static Fbx.ExportOptions GetFbxOptions()
+        {
+            return new Fbx.ExportOptions()
             {
                 eulerFilter = Properties.Settings.Default.eulerFilter,
                 filterPrecision = (float)Properties.Settings.Default.filterPrecision,
@@ -622,7 +678,6 @@ namespace AnimeStudio.GUI
                 fbxVersion = Properties.Settings.Default.fbxVersion,
                 fbxFormat = Properties.Settings.Default.fbxFormat
             };
-            ModelExporter.ExportFbx(exportPath, convert, exportOptions);
         }
 
         public static bool ExportDumpFile(AssetItem item, string exportPath)
@@ -643,7 +698,7 @@ namespace AnimeStudio.GUI
             return false;
         }
 
-        public static bool ExportConvertFile(AssetItem item, string exportPath)
+        public static bool ExportConvertFile(AssetItem item, string exportPath, CancellationToken token = default)
         {
             switch (item.Type)
             {
@@ -652,13 +707,13 @@ namespace AnimeStudio.GUI
                 case ClassIDType.Texture2D:
                     return ExportTexture2D(item, exportPath);
                 case ClassIDType.AudioClip:
-                    return ExportAudioClip(item, exportPath);
+                    return ExportAudioClip(item, exportPath, token);
                 case ClassIDType.Shader:
                     return ExportShader(item, exportPath);
                 case ClassIDType.TextAsset:
-                    return ExportTextAsset(item, exportPath);
+                    return ExportTextAsset(item, exportPath, token);
                 case ClassIDType.MonoBehaviour:
-                    return ExportMonoBehaviour(item, exportPath);
+                    return ExportMonoBehaviour(item, exportPath, token);
                 case ClassIDType.Font:
                     return ExportFont(item, exportPath);
                 case ClassIDType.Mesh:

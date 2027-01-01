@@ -43,13 +43,13 @@ namespace AnimeStudio
 
                 var name = Path.GetFileName(path);
 
-                using (var exporter = new FbxExporter(name, imported, exportOptions))
+                try
                 {
+                    using var exporter = new FbxExporter(name, imported, exportOptions);
                     exporter.Initialize();
                     exporter.ExportAll();
                 }
-
-                Directory.SetCurrentDirectory(currentDir);
+                finally { Directory.SetCurrentDirectory(currentDir); }
             }
         }
 
@@ -63,7 +63,8 @@ namespace AnimeStudio
             public bool exportBlendShape;
             public bool castToBone;
             public int boneSize;
-            public float scaleFactor;
+            // User multiplier: 1 preserves Unity meters (FBX system unit = 100 cm).
+            public float scaleFactor = 1;
             public int fbxVersion;
             public int fbxFormat;
         }

@@ -1,0 +1,7 @@
+FFmpeg video runtime: n9.0.2-39-g7adfbe40dc-20261030 (win64 LGPL shared)
+Downloaded from https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip
+Build recipes and corresponding sources: https://github.com/BtbN/FFmpeg-Builds
+FFmpeg source revision: https://github.com/FFmpeg/FFmpeg/commit/7adfbe40dc
+The original DLLs/executable are unmodified and replaceable. See LICENSE.txt.
+AnimeStudio video bridge source and rebuild instructions: AnimeStudio.Media/README.md and video.c.
+CRI adapter references: local CriCodecs revision 6abffa88f8cc2f27290305a4f2a231adb3535ea0, usm_container.hpp, usm_reader.cpp, usm_crypto.cpp, preview_video.cpp.

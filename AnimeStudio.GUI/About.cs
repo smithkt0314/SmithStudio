@@ -10,9 +10,10 @@ namespace AnimeStudio.GUI
         public AboutForm()
         {
             InitializeComponent();
+            StudioUi.Apply(this);
             var arch = Environment.Is64BitProcess ? "x64" : "x32";
             var appAssembly = typeof(Program).Assembly.GetName();
-            var productName = appAssembly.Name;
+            var productName = "SmithStudio";
             var productVer = appAssembly.Version.ToString();
             Text += " " + productName;
             productTitleLabel.Text = productName;

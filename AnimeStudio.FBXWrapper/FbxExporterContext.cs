@@ -76,7 +76,13 @@ namespace AnimeStudio.FbxInterop
         {
             EnsureNotDisposed();
 
-            var b = AsFbxInitializeContext(_pContext, fileName, _exportOptions.scaleFactor, _exportOptions.fbxVersion, _exportOptions.fbxFormat == 1, is60Fps, out var errorMessage);
+            if (!float.IsFinite(_exportOptions.scaleFactor) || _exportOptions.scaleFactor <= 0)
+                throw new ArgumentOutOfRangeException(nameof(_exportOptions.scaleFactor), "FBX scale must be finite and greater than zero.");
+            // Unity coordinates are meters. FBX system-unit values are centimeters
+            // per coordinate unit; 1 previously mislabeled a Unity meter as 1 cm,
+            // making importers add a 0.01 root scale. Keep geometry/keys/binds intact.
+            var centimetersPerUnit = 100f * _exportOptions.scaleFactor;
+            var b = AsFbxInitializeContext(_pContext, fileName, centimetersPerUnit, _exportOptions.fbxVersion, _exportOptions.fbxFormat == 1, is60Fps, out var errorMessage);
 
             if (!b)
             {

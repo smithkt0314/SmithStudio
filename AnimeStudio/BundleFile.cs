@@ -1,4 +1,4 @@
-﻿using ZstdSharp;
+using ZstdSharp;
 using System;
 using System.Data;
 using System.IO;
@@ -111,6 +111,9 @@ namespace AnimeStudio
 
         private Game Game;
         private UnityCN UnityCN;
+        private readonly long maxInMemoryBytes;
+
+        public long InMemorySize { get; private set; }
 
         public Header m_Header;
         private List<Node> m_DirectoryInfo;
@@ -121,8 +124,14 @@ namespace AnimeStudio
         private bool HasUncompressedDataHash = true;
         private bool HasBlockInfoNeedPaddingAtStart = true;
 
-        public BundleFile(FileReader reader, Game game)
+        public BundleFile(FileReader reader, Game game) : this(reader, game, 512L * 1024 * 1024)
         {
+        }
+
+        public BundleFile(FileReader reader, Game game, long maxInMemoryBytes)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(maxInMemoryBytes);
+            this.maxInMemoryBytes = maxInMemoryBytes;
             Game = game;
             m_Header = ReadBundleHeader(reader);
             switch (m_Header.signature)
@@ -136,7 +145,7 @@ namespace AnimeStudio
                         goto case "UnityFS";
                     }
                     ReadHeaderAndBlocksInfo(reader);
-                    using (var blocksStream = CreateBlocksStream(reader.FullPath))
+                    using (var blocksStream = CreateBlocksStream())
                     {
                         ReadBlocksAndDirectory(reader, blocksStream);
                         ReadFiles(blocksStream, reader.FullPath);
@@ -155,7 +164,7 @@ namespace AnimeStudio
                         ReadUnityCN(reader);
                     }
                     ReadBlocksInfoAndDirectory(reader);
-                    using (var blocksStream = CreateBlocksStream(reader.FullPath))
+                    using (var blocksStream = CreateBlocksStream())
                     {
                         ReadBlocks(reader, blocksStream);
                         ReadFiles(blocksStream, reader.FullPath);
@@ -258,25 +267,22 @@ namespace AnimeStudio
             reader.Position = m_Header.size;
         }
 
-        private Stream CreateBlocksStream(string path)
+        private Stream CreateBlocksStream()
         {
             Stream blocksStream;
             var uncompressedSizeSum = m_BlocksInfo.Sum(x => (long)x.uncompressedSize);
             Logger.Verbose($"Total size of decompressed blocks: {uncompressedSizeSum}");
 
-            // Guard against corrupt/misaligned block info that would request multi-GB buffers.
-            // Real UnityFS blocks are rarely more than a few hundred MB decompressed.
-            const long maxInMemory = 512L * 1024 * 1024; // 512 MB
             if (uncompressedSizeSum <= 0)
             {
                 throw new InvalidDataException($"Invalid decompressed block size: {uncompressedSizeSum}");
             }
-            if (uncompressedSizeSum >= int.MaxValue || uncompressedSizeSum > maxInMemory)
+            if (uncompressedSizeSum >= int.MaxValue || uncompressedSizeSum > maxInMemoryBytes)
             {
-                /*var memoryMappedFile = MemoryMappedFile.CreateNew(null, uncompressedSizeSum);
-                assetsDataStream = memoryMappedFile.CreateViewStream();*/
                 Logger.Verbose($"Using temp file for large decompressed blocks ({uncompressedSizeSum} bytes)");
-                blocksStream = new FileStream(path + ".temp", FileMode.Create, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
+                var tempPath = Path.Combine(Path.GetTempPath(), "AnimeStudio-" + Path.GetRandomFileName());
+                blocksStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite,
+                    FileShare.Read | FileShare.Delete, 4096, FileOptions.DeleteOnClose);
             }
             else
             {
@@ -284,6 +290,7 @@ namespace AnimeStudio
                 // instead of allocating a second full copy of every node (halves peak RAM).
                 var buffer = GC.AllocateUninitializedArray<byte>((int)uncompressedSizeSum);
                 blocksStream = new MemoryStream(buffer, 0, buffer.Length, writable: true, publiclyVisible: true);
+                InMemorySize = uncompressedSizeSum;
             }
             return blocksStream;
         }
@@ -330,46 +337,73 @@ namespace AnimeStudio
             bool hasShared = blocksStream is MemoryStream memoryStream
                              && memoryStream.TryGetBuffer(out shared)
                              && shared.Array != null;
+            var tempStream = blocksStream as FileStream;
+            tempStream?.Flush();
 
-            for (int i = 0; i < m_DirectoryInfo.Count; i++)
+            try
             {
-                var node = m_DirectoryInfo[i];
-                var file = new StreamFile();
-                fileList.Add(file);
-                file.path = node.path;
-                file.fileName = Path.GetFileName(node.path);
-                if (node.size >= int.MaxValue)
+                for (int i = 0; i < m_DirectoryInfo.Count; i++)
                 {
-                    /*var memoryMappedFile = MemoryMappedFile.CreateNew(null, entryinfo_size);
-                    file.stream = memoryMappedFile.CreateViewStream();*/
-                    var extractPath = path + "_unpacked" + Path.DirectorySeparatorChar;
-                    Directory.CreateDirectory(extractPath);
-                    file.stream = new FileStream(extractPath + file.fileName, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
-                    blocksStream.Position = node.offset;
-                    blocksStream.CopyTo(file.stream, node.size);
-                    file.stream.Position = 0;
+                    var node = m_DirectoryInfo[i];
+                    var file = new StreamFile();
+                    fileList.Add(file);
+                    file.path = node.path;
+                    file.fileName = Path.GetFileName(node.path);
+                    if (tempStream != null)
+                    {
+                        // Each node owns an independent file handle and cursor. The temp file
+                        // stays alive until the last node closes, without copying nodes to RAM.
+                        var nodeStream = new FileStream(tempStream.Name, FileMode.Open, FileAccess.Read,
+                            FileShare.ReadWrite | FileShare.Delete);
+                        try
+                        {
+                            file.stream = new BoundedStream(nodeStream, node.offset, node.size);
+                        }
+                        catch
+                        {
+                            nodeStream.Dispose();
+                            throw;
+                        }
+                    }
+                    else if (node.size >= int.MaxValue)
+                    {
+                        /*var memoryMappedFile = MemoryMappedFile.CreateNew(null, entryinfo_size);
+                        file.stream = memoryMappedFile.CreateViewStream();*/
+                        var extractPath = path + "_unpacked" + Path.DirectorySeparatorChar;
+                        Directory.CreateDirectory(extractPath);
+                        file.stream = new FileStream(extractPath + file.fileName, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
+                        blocksStream.Position = node.offset;
+                        blocksStream.CopyTo(file.stream, node.size);
+                        file.stream.Position = 0;
+                    }
+                    else if (hasShared
+                             && node.offset >= 0
+                             && node.offset <= int.MaxValue
+                             && node.size <= int.MaxValue
+                             && node.offset + node.size <= shared.Count)
+                    {
+                        // View into the shared decompressed buffer — no per-CAB copy.
+                        file.stream = new MemoryStream(
+                            shared.Array,
+                            shared.Offset + (int)node.offset,
+                            (int)node.size,
+                            writable: false,
+                            publiclyVisible: true);
+                    }
+                    else
+                    {
+                        file.stream = new MemoryStream((int)node.size);
+                        blocksStream.Position = node.offset;
+                        blocksStream.CopyTo(file.stream, node.size);
+                        file.stream.Position = 0;
+                    }
                 }
-                else if (hasShared
-                         && node.offset >= 0
-                         && node.offset <= int.MaxValue
-                         && node.size <= int.MaxValue
-                         && node.offset + node.size <= shared.Count)
-                {
-                    // View into the shared decompressed buffer — no per-CAB copy.
-                    file.stream = new MemoryStream(
-                        shared.Array,
-                        shared.Offset + (int)node.offset,
-                        (int)node.size,
-                        writable: false,
-                        publiclyVisible: true);
-                }
-                else
-                {
-                    file.stream = new MemoryStream((int)node.size);
-                    blocksStream.Position = node.offset;
-                    blocksStream.CopyTo(file.stream, node.size);
-                    file.stream.Position = 0;
-                }
+            }
+            catch
+            {
+                foreach (var file in fileList)
+                    file.stream?.Dispose();
+                throw;
             }
         }
 
