@@ -138,6 +138,7 @@ public sealed class YiRenCatalog
         if (header.AsSpan().StartsWith("uc\x01\0"u8)) return $"UC video · {label}\r\n{info.FullName}\r\n{info.Length:N0} bytes";
         var container = Parse(file);
         string detail = !container.Valid ? "헤더 검사 실패" : container.DirectAsset ? "Unity 직렬화 데이터 감지"
+            : YiRenContainer.IsCompressedContainer(path) ? "압축 컨테이너 · Unity 직렬화 데이터"
             : info.Length > 16 * 1024 * 1024 ? "내부 검사 결과는 에셋 목록에서 확인하세요."
             : $"내부 표준 UnityFS 번들 {AFKJourneyUtils.ScanUnityFsChunks(path).Count}개";
         return $"{container.Message}\r\n{label}\r\n\r\n{info.FullName}\r\n{info.Length:N0} bytes\r\n{Convert.ToHexString(header)}\r\n\r\n{detail}\r\n읽힌 객체는 목록에 별도로 표시됩니다. Raw로 원본을 저장할 수 있습니다.";

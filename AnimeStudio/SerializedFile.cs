@@ -220,6 +220,12 @@ namespace AnimeStudio
                 }
                 m_External.pathName = reader.ReadStringToNull();
                 m_External.fileName = Path.GetFileName(m_External.pathName);
+                if (game.Type == GameType.YiRenZhiXia && header.m_Version >= SerializedFileFormatVersion.YiRenExternalBundleName)
+                {
+                    // The custom container maps archive:/CAB-… paths to numeric files on disk.
+                    // PPtr resolution uses the CAB name; the extra bundle name is kept for display.
+                    m_External.bundleName = reader.ReadStringToNull();
+                }
                 Logger.Verbose($"External Info: {m_External}");
                 m_Externals.Add(m_External);
             }

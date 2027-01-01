@@ -354,6 +354,24 @@ namespace AnimeStudio
                             catch { stream.Dispose(); throw; }
                             LoadAssetsFromMemory(payload, reader.FullPath, originalOffset: 32);
                         }
+                        else if (YiRenContainer.TryDecode(reader.FullPath, out var decoded))
+                        {
+                            if (decoded.ResourceSize > 0)
+                            {
+                                var resourcePath = Path.Combine(Path.GetDirectoryName(reader.FullPath), decoded.CabName + ".resS");
+                                var resourceReader = new FileReader(resourcePath,
+                                    new MemoryStream(decoded.Data, decoded.ResourceOffset, decoded.ResourceSize, writable: false));
+                                resourceReader.FileName = decoded.CabName + ".resS";
+                                if (!resourceFileReaders.TryAdd(resourceReader.FileName, resourceReader))
+                                {
+                                    resourceReader.Dispose();
+                                }
+                            }
+                            var payload = new FileReader(reader.FullPath,
+                                new MemoryStream(decoded.Data, 0, decoded.SerializedSize, writable: false));
+                            payload.FileName = decoded.CabName;
+                            LoadAssetsFromMemory(payload, reader.FullPath, originalOffset: 48);
+                        }
                         else LoadEmbeddedUnityFs(reader.FullPath, "YiRenZhiXia");
                     }
                     break;

@@ -1,12 +1,15 @@
 ﻿using System;
 using Newtonsoft.Json;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace AnimeStudio
 {
     public class UnityTexEnv
     {
         private static bool HasMaxMipLevel(SerializedType type) => type.Match("E1EE5B1091AC21B95BAED1351F8FB1C2");
+        private static bool HasRequiredStartMipLevel(SerializedType type) =>
+            type?.m_Type?.m_Nodes?.Any(node => node.m_Name == "m_RequiredStartMipLevelPC") == true;
 
         public PPtr<Texture> m_Texture;
         public Vector2 m_Scale;
@@ -17,6 +20,12 @@ namespace AnimeStudio
             m_Texture = new PPtr<Texture>(reader);
             m_Scale = reader.ReadVector2();
             m_Offset = reader.ReadVector2();
+            if (HasRequiredStartMipLevel(reader.serializedType))
+            {
+                reader.ReadByte(); // m_RequiredStartMipLevelPC
+                reader.ReadByte(); // m_RequiredStartMipLevelMobile
+                reader.AlignStream();
+            }
             if (HasMaxMipLevel(reader.serializedType))
             {
                 reader.ReadBytes(4);

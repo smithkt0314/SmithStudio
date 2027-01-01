@@ -99,6 +99,15 @@ namespace AnimeStudio
             {
                 var m_MipsStripped = reader.ReadInt32();
             }
+            bool hasNeuralFields = reader.Game.Type == GameType.YiRenZhiXia
+                && reader.serializedType?.m_Type?.m_Nodes != null
+                && TypeTreeHasField(reader.serializedType, "m_NeuralCompress");
+            if (hasNeuralFields)
+            {
+                var m_NeuralStrippedMipCount = reader.ReadInt32();
+                var m_NeuralCompress = reader.ReadBoolean();
+                reader.AlignStream();
+            }
             m_TextureFormat = (TextureFormat)reader.ReadInt32();
   
             if (version[0] < 5 || (version[0] == 5 && version[1] < 2)) //5.2 down

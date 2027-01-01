@@ -13,6 +13,7 @@ namespace AnimeStudio
 
         //custom
         public string fileName;
+        public string bundleName;
 
         public override string ToString()
         {
@@ -20,7 +21,8 @@ namespace AnimeStudio
             sb.Append($"Guid: {guid} | ");
             sb.Append($"type: {type} | ");
             sb.Append($"pathName: {pathName} | ");
-            sb.Append($"fileName: {fileName}");
+            sb.Append($"fileName: {fileName} | ");
+            sb.Append($"bundleName: {bundleName}");
             return sb.ToString();
         }
     }

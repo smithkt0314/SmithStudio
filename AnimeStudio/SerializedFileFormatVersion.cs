@@ -82,6 +82,11 @@ namespace AnimeStudio
         /// <summary>
         /// 2020.1 to x
         /// </summary>
-        LargeFilesSupport = 22
+        LargeFilesSupport = 22,
+        /// <summary>
+        /// YiRenZhiXia engine fork: inline type trees, but every external reference
+        /// stores the numeric bundle file name after its path.
+        /// </summary>
+        YiRenExternalBundleName = 23
     }
 }
