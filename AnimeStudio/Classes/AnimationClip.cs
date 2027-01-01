@@ -1131,6 +1131,8 @@ namespace AnimeStudio
 
             public float CalculateNextInSlope(float dx, StreamedCurveKey rhs)
             {
+                if (!float.IsFinite(dx) || dx <= 0)
+                    return 0;
                 //Stepped
                 if (coeff[0] == 0f && coeff[1] == 0f && coeff[2] == 0f)
                 {
@@ -1164,7 +1166,7 @@ namespace AnimeStudio
             }
         }
 
-        public List<StreamedFrame> ReadData()
+        public List<StreamedFrame> ReadData(bool calculateSlopes = true)
         {
             var frameList = new List<StreamedFrame>();
             var buffer = new byte[data.Length * 4];
@@ -1177,21 +1179,17 @@ namespace AnimeStudio
                 }
             }
 
-            for (int frameIndex = 2; frameIndex < frameList.Count - 1; frameIndex++)
+            if (!calculateSlopes)
+                return frameList;
+            var previous = new Dictionary<int, (float Time, StreamedCurveKey Key)>();
+            for (int frameIndex = 0; frameIndex < frameList.Count - 1; frameIndex++)
             {
                 var frame = frameList[frameIndex];
                 foreach (var curveKey in frame.keyList)
                 {
-                    for (int i = frameIndex - 1; i >= 0; i--)
-                    {
-                        var preFrame = frameList[i];
-                        var preCurveKey = preFrame.keyList.FirstOrDefault(x => x.index == curveKey.index);
-                        if (preCurveKey != null)
-                        {
-                            curveKey.inSlope = preCurveKey.CalculateNextInSlope(frame.time - preFrame.time, curveKey);
-                            break;
-                        }
-                    }
+                    if (previous.TryGetValue(curveKey.index, out var prior))
+                        curveKey.inSlope = prior.Key.CalculateNextInSlope(frame.time - prior.Time, curveKey);
+                    previous[curveKey.index] = (frame.time, curveKey);
                 }
             }
             return frameList;
@@ -1207,6 +1205,34 @@ namespace AnimeStudio
         public float[] m_SampleArray;
 
         public DenseClip() { }
+
+        public void GetSamples(float stop, out float[] values, out float[] times)
+        {
+            const float SameTime = 1e-4f;
+            values = m_SampleArray ?? Array.Empty<float>();
+            var frames = m_CurveCount > 0 && float.IsFinite(m_SampleRate) && m_SampleRate > 0 && float.IsFinite(m_BeginTime)
+                ? Math.Clamp(m_FrameCount, 0, (int)(values.Length / m_CurveCount))
+                : 0;
+            times = new float[frames];
+            for (var i = 0; i < times.Length; i++)
+                times[i] = m_BeginTime + i / m_SampleRate;
+            if (!float.IsFinite(stop) || stop < m_BeginTime - SameTime)
+                return;
+
+            var last = Array.FindIndex(times, time => time >= stop - SameTime);
+            if (last < 0)
+                return;
+            if (last > 0 && times[last] > stop + SameTime)
+            {
+                var count = (int)m_CurveCount;
+                var amount = Math.Clamp((stop - times[last - 1]) * m_SampleRate, 0, 1);
+                values = values.AsSpan(0, (last + 1) * count).ToArray();
+                for (var i = last * count; i < values.Length; i++)
+                    values[i] = values[i - count] + (values[i] - values[i - count]) * amount;
+            }
+            Array.Resize(ref times, last + 1);
+            times[last] = stop;
+        }
 
         public DenseClip(ObjectReader reader)
         {

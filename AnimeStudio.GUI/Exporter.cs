@@ -1,7 +1,6 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -85,114 +84,27 @@ namespace AnimeStudio.GUI
 
         public static bool ExportTexture2D(AssetItem item, string exportPath)
         {
-            var m_Texture2D = (Texture2D)item.Asset;
-            if (Properties.Settings.Default.convertTexture)
+            var texture = (Texture2D)item.Asset;
+            var settings = Properties.Settings.Default;
+            if (!settings.convertTexture)
+                return TryExportFile(exportPath, item, ".tex", out var rawPath)
+                    && ExportFile.TryWrite(rawPath, stream => texture.image_data.CopyTo(stream));
+
+            var type = settings.convertType;
+            if (HdrTexture.IsHdr(texture.m_TextureFormat) && (settings.enableHDR || type == ImageFormat.Hdr))
+                type = ImageFormat.Hdr;
+            else if (type == ImageFormat.Hdr)
+                type = ImageFormat.Png;
+
+            if (!TryExportFile(exportPath, item, "." + type.ToString().ToLowerInvariant(), out var fullPath))
+                return false;
+            if (type == ImageFormat.Hdr)
             {
-                bool isHDR = m_Texture2D.m_TextureFormat == TextureFormat.RGBAHalf && Properties.Settings.Default.enableHDR;
-
-                var type = Properties.Settings.Default.convertType;
-                if (isHDR)
-                {
-                    type = ImageFormat.Hdr;
-                }
-                if (!TryExportFile(exportPath, item, "." + type.ToString().ToLower(), out var exportFullPath))
-                    return false;
-
-                if (isHDR)
-                {
-                    var buff = ArrayPool<Byte>.Shared.Rent((int)m_Texture2D.image_data.Size);
-                    m_Texture2D.image_data.GetData(buff);
-
-                    int outPutSize = m_Texture2D.m_Width * m_Texture2D.m_Height * 4;
-                    var stream = ArrayPool<Half>.Shared.Rent(outPutSize);
-
-                    for (var i = 0; i < outPutSize; i += 4)
-                    {
-                        stream[i] = Half.ToHalf(buff, i * 2);
-                        stream[i + 1] = Half.ToHalf(buff, i * 2 + 2);
-                        stream[i + 2] = Half.ToHalf(buff, i * 2 + 4);
-                        stream[i + 3] = Half.ToHalf(buff, i * 2 + 6);
-                    }
-
-                    var flippedStream = ArrayPool<Half>.Shared.Rent(outPutSize);
-
-                    for (int y = 0; y < m_Texture2D.m_Height; y++)
-                    {
-                        int rowSize = m_Texture2D.m_Width * 4;
-                        int srcRowStart = y * rowSize;
-                        int destRowStart = (m_Texture2D.m_Height - y - 1) * rowSize;
-
-                        Array.Copy(stream, srcRowStart, flippedStream, destRowStart, rowSize);
-                    }
-
-                    String header =
-                        "#?RADIANCE\n" +
-                        "PRIMARIES=0 0 0 0 0 0 0 0\nFORMAT=32-bit_rle_rgbe\n\n" +
-                        "-Y " + m_Texture2D.m_Height.ToString() + " +X " +
-                        m_Texture2D.m_Width.ToString() + "\n";
-
-                    using (var file = new BinaryWriter(File.OpenWrite(exportFullPath)))
-                    {
-                        file.Write(System.Text.Encoding.ASCII.GetBytes(header));
-
-                        // from https://github.com/Opioid/rgbe/blob/master/encode.go
-                        for (int i = 0; i != outPutSize; i += 4)
-                        {
-                            float maxComponent = Math.Max(flippedStream[i], System.Math.Max(flippedStream[i + 1], flippedStream[i + 2]));
-                            byte[] rgbe = new byte[4];
-
-                            if (maxComponent < 1e-32f)
-                            {
-                                rgbe[0] = rgbe[1] = rgbe[2] = rgbe[3] = 0;
-                            } else
-                            {
-                                int exponent;
-                                float mantissa = (float)Double.Frexp((double)maxComponent, out exponent);
-
-                                mantissa *= 256.0f / maxComponent;
-
-                                rgbe[0] = (byte)(flippedStream[i] * mantissa);
-                                rgbe[1] = (byte)(flippedStream[i + 1] * mantissa);
-                                rgbe[2] = (byte)(flippedStream[i + 2] * mantissa);
-
-                                rgbe[3] = (byte)(exponent + 128);
-                            }
-
-                            foreach (byte channel in rgbe)
-                            {
-                                file.Write(channel);
-                            }
-                        }
-                    }
-
-                    return true;
-                } else
-                {
-                    var image = m_Texture2D.ConvertToImage(true);
-
-                    if (image == null)
-                    {
-                        return false;
-                    }
-
-                    using (image)
-                    {
-                        using (var file = File.OpenWrite(exportFullPath))
-                        {
-                            image.WriteToStream(file, type);
-                        }
-
-                        return true;
-                    }
-                }
+                var hdr = new HdrTexture(texture);
+                return ExportFile.TryWrite(fullPath, hdr.WriteRadiance);
             }
-            else
-            {
-                if (!TryExportFile(exportPath, item, ".tex", out var exportFullPath))
-                    return false;
-                File.WriteAllBytes(exportFullPath, m_Texture2D.image_data.GetData());
-                return true;
-            }
+            using var image = texture.ConvertToImage(true);
+            return image != null && ExportFile.TryWrite(fullPath, stream => image.WriteToStream(stream, type));
         }
 
         public static bool ExportAudioClip(AssetItem item, string exportPath, CancellationToken token = default)
@@ -751,10 +663,6 @@ namespace AnimeStudio.GUI
             return true;
         }
 
-        public static string FixFileName(string str)
-        {
-            if (str.Length >= 260) return Path.GetRandomFileName();
-            return Path.GetInvalidFileNameChars().Aggregate(str, (current, c) => current.Replace(c, '_'));
-        }
+        public static string FixFileName(string str) => ExportFile.SafeName(str);
     }
 }

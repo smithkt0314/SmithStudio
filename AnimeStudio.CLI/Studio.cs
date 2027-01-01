@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
@@ -178,29 +178,8 @@ namespace AnimeStudio.CLI
             return 0;
         }
 
-        private static int ExtractStreamFile(string extractPath, List<StreamFile> fileList)
-        {
-            int extractedCount = 0;
-            foreach (var file in fileList)
-            {
-                var filePath = Path.Combine(extractPath, file.path);
-                var fileDirectory = Path.GetDirectoryName(filePath);
-                if (!Directory.Exists(fileDirectory))
-                {
-                    Directory.CreateDirectory(fileDirectory);
-                }
-                if (!File.Exists(filePath))
-                {
-                    using (var fileStream = File.Create(filePath))
-                    {
-                        file.stream.CopyTo(fileStream);
-                    }
-                    extractedCount += 1;
-                }
-                file.stream.Dispose();
-            }
-            return extractedCount;
-        }
+        private static int ExtractStreamFile(string extractPath, List<StreamFile> fileList) =>
+            ExportFile.ExtractStreams(extractPath, fileList);
 
         public static void UpdateContainers()
         {
@@ -402,7 +381,7 @@ namespace AnimeStudio.CLI
                     case AssetGroupOption.ByContainer: //container path
                         if (!string.IsNullOrEmpty(asset.Container))
                         {
-                            exportPath = Path.HasExtension(asset.Container) ? Path.Combine(savePath, Path.GetDirectoryName(asset.Container)) : Path.Combine(savePath, asset.Container);
+                            exportPath = Path.HasExtension(asset.Container) ? ExportFile.CombineSafe(savePath, Path.GetDirectoryName(asset.Container) ?? string.Empty) : ExportFile.CombineSafe(savePath, asset.Container);
                         }
                         else
                         {

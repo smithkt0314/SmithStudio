@@ -982,7 +982,6 @@ namespace AnimeStudio
                 else
                 {
                     var m_Clip = animationClip.m_MuscleClip.m_Clip;
-                    var streamedFrames = m_Clip.m_StreamedClip.ReadData();
                     var m_ClipBindingConstant = animationClip.m_ClipBindingConstant ?? m_Clip.ConvertValueArrayToGenericBinding();
                     var m_ACLClip = m_Clip.m_ACLClip;
                     var aclCount = m_ACLClip.CurveCount;
@@ -996,35 +995,59 @@ namespace AnimeStudio
                             for (int curveIndex = 0; curveIndex < m_ACLClip.CurveCount;)
                             {
                                 var index = curveIndex;
-                                ReadCurveData(iAnim, m_ClipBindingConstant, index, time, values, (int)frameOffset, ref curveIndex);
+                                ReadCurveData(iAnim, m_ClipBindingConstant.FindBinding(index), time, values, (int)frameOffset, ref curveIndex);
                             }
 
                         }
                     }
-                    for (int frameIndex = 1; frameIndex < streamedFrames.Count - 1; frameIndex++)
+                    var firstStream = options.game.Type.IsSRGroup() ? 0 : (int)aclCount;
+                    var streamCount = m_Clip.m_StreamedClip.curveCount;
+                    var streamBindings = new List<(int Index, int Count, GenericBinding Binding)>();
+                    for (int index = 0; index < streamCount;)
                     {
-                        var frame = streamedFrames[frameIndex];
-                        var streamedValues = frame.keyList.Select(x => x.value).ToArray();
-                        for (int curveIndex = 0; curveIndex < frame.keyList.Count;)
-                        {
-                            var index = frame.keyList[curveIndex].index;
-                            if (!options.game.Type.IsSRGroup())
-                                index += (int)aclCount;
-                            ReadCurveData(iAnim, m_ClipBindingConstant, index, frame.time, streamedValues, 0, ref curveIndex);
-                        }
+                        var binding = m_ClipBindingConstant.FindBinding(firstStream + index);
+                        if (binding == null)
+                            break;
+                        var count = binding.typeID == ClassIDType.Transform && binding.attribute is >= 1 and <= 4
+                            ? binding.GetDimension() : 1;
+                        if (binding.typeID is ClassIDType.Transform or ClassIDType.SkinnedMeshRenderer && index + count <= streamCount)
+                            streamBindings.Add((index, count, binding));
+                        index += count;
+                    }
+                    if (streamBindings.Count > 0)
+                    {
+                        StreamedCurveSampler.Sample(m_Clip.m_StreamedClip, animationClip.m_SampleRate, animationClip.m_MuscleClip.m_StopTime,
+                            (time, values, present) =>
+                            {
+                                foreach (var (index, count, binding) in streamBindings)
+                                {
+                                    if (Array.IndexOf(present, false, index, count) >= 0)
+                                        continue;
+                                    var curveIndex = index;
+                                    ReadCurveData(iAnim, binding, time, values, 0, ref curveIndex);
+                                }
+                            },
+                            frame =>
+                            {
+                                var values = frame.keyList.Select(key => key.value).ToArray();
+                                for (int index = 0; index < values.Length;)
+                                {
+                                    var binding = m_ClipBindingConstant.FindBinding(firstStream + frame.keyList[index].index);
+                                    ReadCurveData(iAnim, binding, frame.time, values, 0, ref index);
+                                }
+                            });
                     }
                     var m_DenseClip = m_Clip.m_DenseClip;
-                    var streamCount = m_Clip.m_StreamedClip.curveCount;
-                    for (int frameIndex = 0; frameIndex < m_DenseClip.m_FrameCount; frameIndex++)
+                    m_DenseClip.GetSamples(animationClip.m_MuscleClip.m_StopTime, out var denseValues, out var denseTimes);
+                    for (int frameIndex = 0; frameIndex < denseTimes.Length; frameIndex++)
                     {
-                        var time = m_DenseClip.m_BeginTime + frameIndex / m_DenseClip.m_SampleRate;
                         var frameOffset = frameIndex * m_DenseClip.m_CurveCount;
                         for (int curveIndex = 0; curveIndex < m_DenseClip.m_CurveCount;)
                         {
                             var index = streamCount + curveIndex;
                             if (!options.game.Type.IsSRGroup())
                                 index += (int)aclCount;
-                            ReadCurveData(iAnim, m_ClipBindingConstant, (int)index, time, m_DenseClip.m_SampleArray, (int)frameOffset, ref curveIndex);
+                            ReadCurveData(iAnim, m_ClipBindingConstant.FindBinding((int)index), denseTimes[frameIndex], denseValues, (int)frameOffset, ref curveIndex);
                         }
                     }
                     if (m_ACLClip.IsSet && options.game.Type.IsSRGroup())
@@ -1037,7 +1060,7 @@ namespace AnimeStudio
                             for (int curveIndex = 0; curveIndex < m_ACLClip.CurveCount;)
                             {
                                 var index = (int)(curveIndex + m_DenseClip.m_CurveCount + streamCount);
-                                ReadCurveData(iAnim, m_ClipBindingConstant, index, time, values, (int)frameOffset, ref curveIndex);
+                                ReadCurveData(iAnim, m_ClipBindingConstant.FindBinding(index), time, values, (int)frameOffset, ref curveIndex);
                             }
 
                         }
@@ -1046,24 +1069,34 @@ namespace AnimeStudio
                     {
                         var m_ConstantClip = m_Clip.m_ConstantClip;
                         var denseCount = m_Clip.m_DenseClip.m_CurveCount;
-                        var time2 = 0.0f;
-                        for (int i = 0; i < 2; i++)
+                        var stop = animationClip.m_MuscleClip.m_StopTime;
+                        foreach (var time in float.IsFinite(stop) && stop > 0 ? new[] { 0f, stop } : new[] { 0f })
                         {
                             for (int curveIndex = 0; curveIndex < m_ConstantClip.data.Length;)
                             {
                                 var index = aclCount + streamCount + denseCount + curveIndex;
-                                ReadCurveData(iAnim, m_ClipBindingConstant, (int)index, time2, m_ConstantClip.data, 0, ref curveIndex);
+                                ReadCurveData(iAnim, m_ClipBindingConstant.FindBinding((int)index), time, m_ConstantClip.data, 0, ref curveIndex);
                             }
-                            time2 = animationClip.m_MuscleClip.m_StopTime;
                         }
                     }
                 }
             }
         }
 
-        private void ReadCurveData(ImportedKeyframedAnimation iAnim, AnimationClipBindingConstant m_ClipBindingConstant, int index, float time, float[] data, int offset, ref int curveIndex)
+        private void ReadCurveData(ImportedKeyframedAnimation iAnim, GenericBinding binding, float time, float[] data, int offset, ref int curveIndex)
         {
-            var binding = m_ClipBindingConstant.FindBinding(index);
+            if (binding == null)
+            {
+                curveIndex++;
+                return;
+            }
+            var dimension = binding.typeID == ClassIDType.Transform && binding.attribute is >= 1 and <= 4
+                ? binding.GetDimension() : 1;
+            if ((long)offset + curveIndex + dimension > data.Length)
+            {
+                curveIndex += dimension;
+                return;
+            }
             if (binding.typeID == ClassIDType.SkinnedMeshRenderer) //BlendShape
             {
                 var channelName = GetChannelNameFromHash(binding.attribute);

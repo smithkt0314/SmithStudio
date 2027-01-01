@@ -85,7 +85,7 @@ namespace AnimeStudio
         {
             var binaryReader = GetReader();
             binaryReader.BaseStream.Position = offset;
-            binaryReader.Read(buff, 0, (int)size);
+            binaryReader.BaseStream.ReadExactly(buff, 0, (int)size);
         }
 
         public void WriteData(string path)

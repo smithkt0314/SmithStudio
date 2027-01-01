@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System.Buffers.Binary;
 using System;
@@ -14,31 +14,27 @@ namespace AnimeStudio.CLI
     {
         public static bool ExportTexture2D(AssetItem item, string exportPath)
         {
-            var m_Texture2D = (Texture2D)item.Asset;
-            if (Properties.Settings.Default.convertTexture)
+            var texture = (Texture2D)item.Asset;
+            var settings = Properties.Settings.Default;
+            if (!settings.convertTexture)
+                return TryExportFile(exportPath, item, ".tex", out var rawPath)
+                    && ExportFile.TryWrite(rawPath, stream => texture.image_data.CopyTo(stream));
+
+            var type = settings.convertType;
+            if (HdrTexture.IsHdr(texture.m_TextureFormat) && (settings.enableHDR || type == ImageFormat.Hdr))
+                type = ImageFormat.Hdr;
+            else if (type == ImageFormat.Hdr)
+                type = ImageFormat.Png;
+
+            if (!TryExportFile(exportPath, item, "." + type.ToString().ToLowerInvariant(), out var fullPath))
+                return false;
+            if (type == ImageFormat.Hdr)
             {
-                var type = Properties.Settings.Default.convertType;
-                if (!TryExportFile(exportPath, item, "." + type.ToString().ToLower(), out var exportFullPath))
-                    return false;
-                var image = m_Texture2D.ConvertToImage(true);
-                if (image == null)
-                    return false;
-                using (image)
-                {
-                    using (var file = File.OpenWrite(exportFullPath))
-                    {
-                        image.WriteToStream(file, type);
-                    }
-                    return true;
-                }
+                var hdr = new HdrTexture(texture);
+                return ExportFile.TryWrite(fullPath, hdr.WriteRadiance);
             }
-            else
-            {
-                if (!TryExportFile(exportPath, item, ".tex", out var exportFullPath))
-                    return false;
-                File.WriteAllBytes(exportFullPath, m_Texture2D.image_data.GetData());
-                return true;
-            }
+            using var image = texture.ConvertToImage(true);
+            return image != null && ExportFile.TryWrite(fullPath, stream => image.WriteToStream(stream, type));
         }
 
         public static bool ExportAudioClip(AssetItem item, string exportPath)
@@ -613,10 +609,6 @@ namespace AnimeStudio.CLI
             return true;
         }
 
-        public static string FixFileName(string str)
-        {
-            if (str.Length >= 260) return Path.GetRandomFileName();
-            return Path.GetInvalidFileNameChars().Aggregate(str, (current, c) => current.Replace(c, '_'));
-        }
+        public static string FixFileName(string str) => ExportFile.SafeName(str);
     }
 }

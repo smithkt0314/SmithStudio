@@ -1,5 +1,7 @@
-﻿using System;
+using System;
 using System.Buffers;
+using System.Buffers.Binary;
+using System.IO;
 using System.Runtime.CompilerServices;
 using Texture2DDecoder;
 
@@ -23,15 +25,18 @@ namespace AnimeStudio
             m_TextureFormat = m_Texture2D.m_TextureFormat;
             version = m_Texture2D.version;
             platform = m_Texture2D.platform;
-            outPutSize = m_Width * m_Height * 4;
+            outPutSize = m_Width > 0 && m_Height > 0 && (long)m_Width * m_Height <= int.MaxValue / 4
+                ? m_Width * m_Height * 4 : 0;
         }
 
         public bool DecodeTexture2D(byte[] bytes)
         {
-            if (reader.Size == 0 || m_Width == 0 || m_Height == 0)
+            if (reader.Size == 0 || outPutSize == 0 || bytes.Length < outPutSize)
             {
                 return false;
             }
+            if (HdrTexture.IsHdr(m_TextureFormat))
+                return DecodeHdr(bytes);
             var flag = false;
             var buff = ArrayPool<byte>.Shared.Rent(reader.Size);
             try
@@ -79,32 +84,8 @@ namespace AnimeStudio
                     case TextureFormat.BGRA32: //test pass
                         flag = DecodeBGRA32(buff, bytes);
                         break;
-                    case TextureFormat.RHalf:
-                        flag = DecodeRHalf(buff, bytes);
-                        break;
-                    case TextureFormat.RGHalf:
-                        flag = DecodeRGHalf(buff, bytes);
-                        break;
-                    case TextureFormat.RGBAHalf: //test pass
-                        flag = DecodeRGBAHalf(buff, bytes);
-                        break;
-                    case TextureFormat.RFloat:
-                        flag = DecodeRFloat(buff, bytes);
-                        break;
-                    case TextureFormat.RGFloat:
-                        flag = DecodeRGFloat(buff, bytes);
-                        break;
-                    case TextureFormat.RGBAFloat:
-                        flag = DecodeRGBAFloat(buff, bytes);
-                        break;
                     case TextureFormat.YUY2: //test pass
                         flag = DecodeYUY2(buff, bytes);
-                        break;
-                    case TextureFormat.RGB9e5Float: //test pass
-                        flag = DecodeRGB9e5Float(buff, bytes);
-                        break;
-                    case TextureFormat.BC6H: //test pass
-                        flag = DecodeBC6H(buff, bytes);
                         break;
                     case TextureFormat.BC7: //test pass
                         flag = DecodeBC7(buff, bytes);
@@ -219,6 +200,10 @@ namespace AnimeStudio
                         flag = DecodeRGBA64(buff, bytes);
                         break;
                 }
+            }
+            catch (EndOfStreamException)
+            {
+                return false;
             }
             finally
             {
@@ -375,78 +360,6 @@ namespace AnimeStudio
             return true;
         }
 
-        private bool DecodeRHalf(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                buff[i] = 0;
-                buff[i + 1] = 0;
-                buff[i + 2] = (byte)Math.Round(Half.ToHalf(image_data, i / 2) * 255f);
-                buff[i + 3] = 255;
-            }
-            return true;
-        }
-
-        private bool DecodeRGHalf(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                buff[i] = 0;
-                buff[i + 1] = (byte)Math.Round(Half.ToHalf(image_data, i + 2) * 255f);
-                buff[i + 2] = (byte)Math.Round(Half.ToHalf(image_data, i) * 255f);
-                buff[i + 3] = 255;
-            }
-            return true;
-        }
-
-        private bool DecodeRGBAHalf(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                buff[i] = (byte)Math.Round(Half.ToHalf(image_data, i * 2 + 4) * 255f);
-                buff[i + 1] = (byte)Math.Round(Half.ToHalf(image_data, i * 2 + 2) * 255f);
-                buff[i + 2] = (byte)Math.Round(Half.ToHalf(image_data, i * 2) * 255f);
-                buff[i + 3] = (byte)Math.Round(Half.ToHalf(image_data, i * 2 + 6) * 255f);
-            }
-            return true;
-        }
-
-        private bool DecodeRFloat(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                buff[i] = 0;
-                buff[i + 1] = 0;
-                buff[i + 2] = (byte)Math.Round(BitConverter.ToSingle(image_data, i) * 255f);
-                buff[i + 3] = 255;
-            }
-            return true;
-        }
-
-        private bool DecodeRGFloat(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                buff[i] = 0;
-                buff[i + 1] = (byte)Math.Round(BitConverter.ToSingle(image_data, i * 2 + 4) * 255f);
-                buff[i + 2] = (byte)Math.Round(BitConverter.ToSingle(image_data, i * 2) * 255f);
-                buff[i + 3] = 255;
-            }
-            return true;
-        }
-
-        private bool DecodeRGBAFloat(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                buff[i] = (byte)Math.Round(BitConverter.ToSingle(image_data, i * 4 + 8) * 255f);
-                buff[i + 1] = (byte)Math.Round(BitConverter.ToSingle(image_data, i * 4 + 4) * 255f);
-                buff[i + 2] = (byte)Math.Round(BitConverter.ToSingle(image_data, i * 4) * 255f);
-                buff[i + 3] = (byte)Math.Round(BitConverter.ToSingle(image_data, i * 4 + 12) * 255f);
-            }
-            return true;
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static byte ClampByte(int x)
         {
@@ -483,24 +396,6 @@ namespace AnimeStudio
             return true;
         }
 
-        private bool DecodeRGB9e5Float(byte[] image_data, byte[] buff)
-        {
-            for (var i = 0; i < outPutSize; i += 4)
-            {
-                var n = BitConverter.ToInt32(image_data, i);
-                var scale = n >> 27 & 0x1f;
-                var scalef = Math.Pow(2, scale - 24);
-                var b = n >> 18 & 0x1ff;
-                var g = n >> 9 & 0x1ff;
-                var r = n & 0x1ff;
-                buff[i] = (byte)Math.Round(b * scalef * 255f);
-                buff[i + 1] = (byte)Math.Round(g * scalef * 255f);
-                buff[i + 2] = (byte)Math.Round(r * scalef * 255f);
-                buff[i + 3] = 255;
-            }
-            return true;
-        }
-
         private bool DecodeBC4(byte[] image_data, byte[] buff)
         {
             return TextureDecoder.DecodeBC4(image_data, m_Width, m_Height, buff);
@@ -511,10 +406,36 @@ namespace AnimeStudio
             return TextureDecoder.DecodeBC5(image_data, m_Width, m_Height, buff);
         }
 
-        private bool DecodeBC6H(byte[] image_data, byte[] buff)
+        private bool DecodeHdr(byte[] output)
         {
-            return TextureDecoder.DecodeBC6(image_data, m_Width, m_Height, buff);
+            try
+            {
+                var texture = new HdrTexture(m_Width, m_Height, m_TextureFormat, reader.GetData());
+                var row = ArrayPool<Vector3>.Shared.Rent(m_Width);
+                try
+                {
+                    for (int y = 0; y < m_Height; y++)
+                    {
+                        texture.ReadRow(y, row);
+                        for (int x = 0; x < m_Width; x++)
+                        {
+                            var color = row[x];
+                            var pixel = (y * m_Width + x) * 4;
+                            output[pixel] = ToPreviewByte(color.Z);
+                            output[pixel + 1] = ToPreviewByte(color.Y);
+                            output[pixel + 2] = ToPreviewByte(color.X);
+                            output[pixel + 3] = ToPreviewByte(texture.ReadAlpha(y * m_Width + x));
+                        }
+                    }
+                    return true;
+                }
+                finally { ArrayPool<Vector3>.Shared.Return(row); }
+            }
+            catch (InvalidDataException) { return false; }
         }
+
+        private static byte ToPreviewByte(float value) =>
+            value > 0 ? (byte)MathF.Round(Math.Min(value, 1) * 255) : (byte)0;
 
         private bool DecodeBC7(byte[] image_data, byte[] buff)
         {
@@ -602,8 +523,15 @@ namespace AnimeStudio
 
         private bool DecodeASTC(byte[] image_data, byte[] buff, int blocksize)
         {
+            var needed = BlockBytes(blocksize, 16);
+            if (needed > reader.Size)
+                return false;
+            AstcBlocks.ReplaceInvalid(image_data.AsSpan(0, (int)needed), blocksize, blocksize);
             return TextureDecoder.DecodeASTC(image_data, m_Width, m_Height, blocksize, blocksize, buff);
         }
+
+        private long BlockBytes(int edge, int bytes) =>
+            ((m_Width + (long)edge - 1) / edge) * ((m_Height + (long)edge - 1) / edge) * bytes;
 
         private bool DecodeRG16(byte[] image_data, byte[] buff)
         {
@@ -700,21 +628,56 @@ namespace AnimeStudio
 
         private bool UnpackCrunch(byte[] image_data, out byte[] result)
         {
+            result = null;
+            var source = image_data.AsSpan(0, reader.Size);
+            if (!AreCrunchChecksumsRight(source, out var length))
+                return false;
+            var blockSize = m_TextureFormat is TextureFormat.DXT1Crunched or TextureFormat.ETC_RGB4Crunched ? 8 : 16;
+            var needed = BlockBytes(4, blockSize);
+            if (needed > int.MaxValue)
+                return false;
+            var compressed = length == image_data.Length ? image_data : source[..length].ToArray();
             if (version[0] > 2017 || (version[0] == 2017 && version[1] >= 3) //2017.3 and up
                 || m_TextureFormat == TextureFormat.ETC_RGB4Crunched
                 || m_TextureFormat == TextureFormat.ETC2_RGBA8Crunched)
             {
-                result = TextureDecoder.UnpackUnityCrunch(image_data);
+                result = TextureDecoder.UnpackUnityCrunch(compressed);
             }
             else
             {
-                result = TextureDecoder.UnpackCrunch(image_data);
+                result = TextureDecoder.UnpackCrunch(compressed);
             }
-            if (result != null)
+            if (result == null)
+                return false;
+            if (result.Length < needed)
+                Array.Resize(ref result, (int)needed);
+            return true;
+        }
+
+        private static bool AreCrunchChecksumsRight(ReadOnlySpan<byte> data, out int length)
+        {
+            length = 0;
+            if (data.Length < 12 || BinaryPrimitives.ReadUInt16BigEndian(data) != 0x4878)
+                return false;
+            var header = BinaryPrimitives.ReadUInt16BigEndian(data[2..]);
+            var size = BinaryPrimitives.ReadUInt32BigEndian(data[6..]);
+            if (header < 12 || header > size || size > data.Length)
+                return false;
+            length = (int)size;
+            return Crc16(data[6..header]) == BinaryPrimitives.ReadUInt16BigEndian(data[4..])
+                && Crc16(data[header..length]) == BinaryPrimitives.ReadUInt16BigEndian(data[10..]);
+        }
+
+        private static ushort Crc16(ReadOnlySpan<byte> data)
+        {
+            ushort crc = 0xffff;
+            foreach (var value in data)
             {
-                return true;
+                var q = value ^ crc >> 8;
+                var r = q >> 4 ^ q;
+                crc = (ushort)(crc << 8 ^ r ^ r << 5 ^ r << 12);
             }
-            return false;
+            return (ushort)~crc;
         }
     }
 }

@@ -37,8 +37,12 @@ namespace AnimeStudio
 
         public static SKBitmap ConvertToImage(this Texture2D m_Texture2D, bool flip)
         {
+            var width = m_Texture2D.m_Width;
+            var height = m_Texture2D.m_Height;
+            if (width <= 0 || height <= 0 || (long)width * height > int.MaxValue / 4)
+                return null;
             var converter = new Texture2DConverter(m_Texture2D);
-            byte[] buff = ArrayPool<byte>.Shared.Rent(m_Texture2D.m_Width * m_Texture2D.m_Height * 4);
+            byte[] buff = ArrayPool<byte>.Shared.Rent(width * height * 4);
             try
             {
                 if (converter.DecodeTexture2D(buff))

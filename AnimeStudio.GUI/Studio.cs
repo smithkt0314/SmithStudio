@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System;
 using System.Collections.Generic;
@@ -239,37 +239,8 @@ namespace AnimeStudio.GUI
             return 0;
         }
 
-        private static int ExtractStreamFile(string extractPath, List<StreamFile> fileList)
-        {
-            int extractedCount = 0;
-            if (fileList == null || fileList.Count == 0)
-            {
-                return 0;
-            }
-            foreach (var file in fileList)
-            {
-                var filePath = Path.Combine(extractPath, file.path);
-                var fileDirectory = Path.GetDirectoryName(filePath);
-                if (!Directory.Exists(fileDirectory))
-                {
-                    Directory.CreateDirectory(fileDirectory);
-                }
-                if (!File.Exists(filePath))
-                {
-                    if (file.stream == null)
-                    {
-                        continue;
-                    }
-                    using (var fileStream = File.Create(filePath))
-                    {
-                        file.stream.CopyTo(fileStream);
-                    }
-                    extractedCount += 1;
-                }
-                file.stream.Dispose();
-            }
-            return extractedCount;
-        }
+        private static int ExtractStreamFile(string extractPath, List<StreamFile> fileList) =>
+            ExportFile.ExtractStreams(extractPath, fileList);
 
         public static void UpdateContainers()
         {
@@ -687,7 +658,7 @@ namespace AnimeStudio.GUI
                         case AssetGroupOption.ByContainer: //container path
                             if (!string.IsNullOrEmpty(asset.Container))
                             {
-                                exportPath = Path.HasExtension(asset.Container) ? Path.Combine(savePath, Path.GetDirectoryName(asset.Container)) : Path.Combine(savePath, asset.Container);
+                                exportPath = Path.HasExtension(asset.Container) ? ExportFile.CombineSafe(savePath, Path.GetDirectoryName(asset.Container) ?? string.Empty) : ExportFile.CombineSafe(savePath, asset.Container);
                             }
                             else
                             {
@@ -963,7 +934,7 @@ namespace AnimeStudio.GUI
                         StatusStripUpdate($"Exporting {gameObject.m_Name}");
                         try
                         {
-                            var subExportPath = Path.Combine(exportPath, gameObject.m_Name) + Path.DirectorySeparatorChar;
+                            var subExportPath = Path.Combine(exportPath, ExportFile.SafeName(gameObject.m_Name)) + Path.DirectorySeparatorChar;
                             ExportGameObject(gameObject, subExportPath, animationList);
                             StatusStripUpdate($"Finished exporting {gameObject.m_Name}");
                         }
@@ -1026,7 +997,7 @@ namespace AnimeStudio.GUI
                     GetSelectedParentNode(node.Nodes, gameObjects);
                     if (gameObjects.Count > 0)
                     {
-                        var subExportPath = exportPath + Path.Combine(node.Text, FixFileName(node.Text) + ".fbx");
+                        var subExportPath = exportPath + Path.Combine(FixFileName(node.Text), FixFileName(node.Text) + ".fbx");
                         try
                         {
                             ExportGameObjectMerge(gameObjects, subExportPath, animationList);
