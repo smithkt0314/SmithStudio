@@ -16,6 +16,26 @@ namespace AnimeStudio
 {
     public static class ImportHelper
     {
+        public static string[] GetMapBuildFiles(string folder, string extensionFilter)
+        {
+            var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var value in (extensionFilter ?? string.Empty).Split(new[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (value.Equals("<none>", StringComparison.OrdinalIgnoreCase))
+                {
+                    extensions.Add(string.Empty);
+                    continue;
+                }
+                var extension = value.StartsWith("*.", StringComparison.Ordinal) ? value.Substring(2) : value.TrimStart('.');
+                if (extension.Length == 0 || extension.Contains('.') || extension.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    throw new ArgumentException($"Invalid file extension: {value}", nameof(extensionFilter));
+                extensions.Add("." + extension);
+            }
+
+            var files = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories);
+            return extensions.Count == 0 ? files.ToArray() : files.Where(file => extensions.Contains(Path.GetExtension(file))).ToArray();
+        }
+
         public static void MergeSplitAssets(string path, bool allDirectories = false)
         {
             Logger.Verbose($"Processing split assets (.splitX) prior to loading files...");

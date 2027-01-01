@@ -106,6 +106,7 @@ namespace AnimeStudio.GUI
 #pragma warning restore WFO5001
 #endif
             InitializeComponent();
+            InitializeMapBuildFilters();
             InitializeAnimationPreview();
             InitializeSpinePreview();
             InitializeAnimatorLibrary();
@@ -2870,11 +2871,12 @@ namespace AnimeStudio.GUI
             openFolderDialog.Title = "Select Game Folder";
             if (openFolderDialog.ShowDialog(this) == DialogResult.OK)
             {
-                Logger.Info("Scanning for files...");
-                var files = Directory.GetFiles(openFolderDialog.Folder, "*.*", SearchOption.AllDirectories).ToArray();
-                Logger.Info($"Found {files.Length} files");
-                AssetsHelper.SetUnityVersion(version);
-                await Task.Run(() => AssetsHelper.BuildCABMap(files, name, openFolderDialog.Folder, Studio.Game));
+                var files = await GetCabBuildFiles(openFolderDialog.Folder, cabMapExtensions.Text);
+                if (files.Length > 0)
+                {
+                    AssetsHelper.SetUnityVersion(version);
+                    await Task.Run(() => AssetsHelper.BuildCABMap(files, name, openFolderDialog.Folder, Studio.Game));
+                }
             }
             InvokeUpdate(miscToolStripMenuItem, true);
         }
@@ -2926,9 +2928,12 @@ namespace AnimeStudio.GUI
             openFolderDialog.Title = "Select Game Folder";
             if (openFolderDialog.ShowDialog(this) == DialogResult.OK)
             {
-                Logger.Info("Scanning for files...");
-                var files = Directory.GetFiles(openFolderDialog.Folder, "*.*", SearchOption.AllDirectories).ToArray();
-                Logger.Info($"Found {files.Length} files");
+                var files = await GetCabBuildFiles(openFolderDialog.Folder, combinedMapExtensions.Text);
+                if (files.Length == 0)
+                {
+                    InvokeUpdate(miscToolStripMenuItem, true);
+                    return;
+                }
 
                 var saveFolderDialog = new OpenFolderDialog();
                 saveFolderDialog.InitialFolder = saveDirectoryBackup;
