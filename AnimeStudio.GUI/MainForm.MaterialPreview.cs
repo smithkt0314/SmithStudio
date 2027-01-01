@@ -361,7 +361,7 @@ namespace AnimeStudio.GUI
                 vec4 albedo;
                 if (ucToon) {
                     float row = floor(clamp(vColor.r, 0.0, 0.9999) * 16.0);
-                    vec2 rampUV = vec2(clamp(halfLambert, 0.0, 1.0), (row + 0.5) / 16.0);
+                    vec2 rampUV = vec2(clamp(halfLambert * 0.5, 0.0, 1.0), (row + 0.5) / 16.0);
                     vec3 ramp = rampTexEnabled ? texture(rampTex, rampUV).rgb : vec3(1.0);
                     vec3 base = ramp * baseColor.rgb;
                     if (mainTexEnabled) {
