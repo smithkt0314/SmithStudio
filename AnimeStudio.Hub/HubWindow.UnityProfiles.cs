@@ -83,6 +83,14 @@ public partial class HubWindow
 
     private void UnityKeyChanged(object sender, RoutedEventArgs e) { if (ready) UpdateUnitySelection(); }
 
+    private void RecoverUnityKey(object sender, RoutedEventArgs e)
+    {
+        var dialog = new UnityCNRecoveryWindow { Owner = this };
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.RecoveredKey)) return;
+        UnityKeyBox.Password = dialog.RecoveredKey;
+        StatusText.Text = "UnityCN 키를 찾아 사용자 키 입력란에 채웠습니다. 'Unity 작업 창 열기'를 누르세요. 키는 시작 화면에 저장되지 않습니다.";
+    }
+
     private void UpdateUnitySelection()
     {
         if (UnityKeyPanel == null) return;

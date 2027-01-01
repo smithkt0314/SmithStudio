@@ -7,6 +7,9 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Reflection;
 using AnimeStudio.Yuna;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 
 internal static class Program
 {
@@ -61,12 +64,14 @@ internal static class Program
             var secret = new string('b', 32);
             ((PasswordBox)window.FindName("UnityKeyBox")).Password = secret;
             Require(((Button)window.FindName("LaunchButton")).IsEnabled, "Custom key validation enables launch");
+            Require(window.FindName("UnityKeyRecoverButton") is Button { IsEnabled: true }, "UnityCN key recovery is available from the custom key panel");
             ((RadioButton)window.FindName("YunaChoice")).IsChecked = true;
             Require(((FrameworkElement)window.FindName("YunaPanel")).Visibility == Visibility.Visible && ((Button)window.FindName("LaunchButton")).IsEnabled,
                 "Yuna workspace is independently selectable");
             Render(window, 960, 650, Path.Combine(root, "hub-yuna.png"));
             CheckYuna(root, args.FirstOrDefault());
             window.Close();
+            CheckUnityCNRecovery(root);
             Require(!File.ReadAllText(uiPath).Contains(secret), "Custom key never persists in Hub settings");
             Console.WriteLine("PASS Hub UI: engine switching, minimum layout, offscreen render, no automatic session launch");
             Console.WriteLine("Images: " + root);
@@ -335,6 +340,92 @@ internal static class Program
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(path);
         encoder.Save(stream);
+    }
+
+    private static void CheckUnityCNRecovery(string root)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var bundle = Path.Combine(root, "unitycn-recovery.bundlefile");
+        var metadata = Path.Combine(root, "global-metadata.dat");
+        WriteUnityCNFixture(bundle, metadata, "Nightingale@2019");
+        var window = new UnityCNRecoveryWindow
+        {
+            ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -20000, Top = -20000
+        };
+        var recoverButton = (Button)window.FindName("RecoverButton");
+        var useKeyButton = (Button)window.FindName("UseKeyButton");
+        var resultBox = (TextBox)window.FindName("ResultBox");
+        var status = (TextBlock)window.FindName("StatusText");
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
+        Exception? failure = null;
+        var clicked = false;
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (started.Elapsed.TotalSeconds > 30) throw new TimeoutException("UnityCN recovery dialog stalled");
+                if (!clicked && window.IsLoaded)
+                {
+                    ((TextBox)window.FindName("BundleBox")).Text = bundle;
+                    ((TextBox)window.FindName("MetadataBox")).Text = metadata;
+                    clicked = true;
+                    recoverButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                else if (clicked && useKeyButton.IsEnabled)
+                {
+                    timer.Stop();
+                    Require(resultBox.Text.Contains("4E69676874696E67616C654032303139") && resultBox.Text.Contains("Nightingale@2019"),
+                        "Recovery dialog shows the ASCII and hex keys");
+                    Render(window, 720, 520, Path.Combine(root, "unitycn-recovery.png"));
+                    useKeyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                else if (clicked && status.Text.Contains("찾지 못했습니다", StringComparison.Ordinal))
+                {
+                    throw new Exception("Recovery dialog did not find the test key: " + status.Text);
+                }
+            }
+            catch (Exception error) { failure = error; timer.Stop(); window.Close(); }
+        };
+        window.Loaded += (_, _) => timer.Start();
+        var accepted = window.ShowDialog();
+        timer.Stop();
+        if (failure != null) throw failure;
+        Require(accepted == true && window.RecoveredKey == "4E69676874696E67616C654032303139", "Recovery dialog returns the found key");
+        Console.WriteLine("PASS Hub UnityCN recovery: files selected, key found and shown, key returned to launcher");
+    }
+
+    private static void WriteUnityCNFixture(string bundlePath, string metadataPath, string keyText)
+    {
+        byte[] key = Encoding.ASCII.GetBytes(keyText);
+        byte[] signatureKey = Encoding.ASCII.GetBytes("SignatureKey1234");
+        using var aes = Aes.Create();
+        aes.Mode = CipherMode.ECB;
+        aes.Padding = PaddingMode.None;
+        aes.Key = key;
+        byte[] encrypted = aes.EncryptEcb(signatureKey, PaddingMode.None);
+        byte[] signature = Encoding.ASCII.GetBytes("#$unity3dchina!@");
+        byte[] signatureBytes = new byte[16];
+        for (int i = 0; i < 16; i++) signatureBytes[i] = (byte)(encrypted[i] ^ signature[i]);
+
+        using var stream = new MemoryStream();
+        void Text(string value) { stream.Write(Encoding.ASCII.GetBytes(value)); stream.WriteByte(0); }
+        void U32(uint value) { Span<byte> buffer = stackalloc byte[4]; BinaryPrimitives.WriteUInt32BigEndian(buffer, value); stream.Write(buffer); }
+        void U64(ulong value) { Span<byte> buffer = stackalloc byte[8]; BinaryPrimitives.WriteUInt64BigEndian(buffer, value); stream.Write(buffer); }
+        Text("UnityFS"); U32(6); Text("5.x.x"); Text("2021.3.18f1"); U64(0x200); U32(0); U32(0); U32(0x400);
+        U32(0); stream.Write(new byte[16]); stream.Write(new byte[16]); stream.WriteByte(0);
+        stream.Write(signatureBytes); stream.Write(signatureKey); stream.WriteByte(0);
+        while (stream.Length < 220) stream.WriteByte(0);
+        File.WriteAllBytes(bundlePath, stream.ToArray());
+
+        using var metadata = new MemoryStream();
+        metadata.Write(new byte[] { 0xAF, 0x1B, 0xB1, 0xFA });
+        metadata.Write(new byte[] { 0x00, 0x01, 0x02, 0x03, 0xFE, 0xFF });
+        metadata.Write(Encoding.ASCII.GetBytes("decoy__candidate__value__not__used"));
+        metadata.Write(Encoding.ASCII.GetBytes("Prefix" + keyText + "Suffix"));
+        metadata.Write(new byte[] { 0x00, 0x7F, 0xFF, 0x00 });
+        File.WriteAllBytes(metadataPath, metadata.ToArray());
     }
 
     private static void ExpectFailure(Action action)

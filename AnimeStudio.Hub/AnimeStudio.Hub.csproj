@@ -11,6 +11,9 @@
     <ApplicationIcon>../AnimeStudio.GUI/Resources/as.ico</ApplicationIcon>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../AnimeStudio.Yuna/AnimeStudio.Yuna.csproj" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../AnimeStudio/UnityCNKeyRecovery.cs" Link="UnityCNKeyRecovery.cs" />
+    <ProjectReference Include="../AnimeStudio.Yuna/AnimeStudio.Yuna.csproj" />
+  </ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="AnimeStudio.HubChecks" /></ItemGroup>
 </Project>

@@ -19,6 +19,7 @@ if (args.Length > 0 && args[0] == "audio-check") { AudioChecks.Run(args[1..]); r
 if (args.Length > 0 && args[0] == "video-check") { VideoChecks.Run(args[1..]); return; }
 if (args.Length > 0 && args[0] == "keys-check") { VgmKeyChecks.Run(); return; }
 if (args.Length > 0 && args[0] == "hca-key-check") { HcaKeyChecks.Run(args[1..]); return; }
+if (args.Length > 0 && args[0] == "unitycn-recovery-check") { UnityCNKeyRecoveryChecks.Run(); return; }
 if (args.Length > 1 && args[0] == "usm-key-check") { UsmKeyChecks.Run(args[1]); return; }
 if (args.Length > 1 && args[0] == "sr-media-check") { StarRailMediaChecks.Run(args[1]); return; }
 if (args.Length > 1 && args[0] == "zzz-video-check") { ZzzVideoChecks.Run(args[1]); return; }

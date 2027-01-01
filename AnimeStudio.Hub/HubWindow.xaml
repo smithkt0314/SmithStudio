@@ -55,7 +55,11 @@
               </StackPanel>
               <StackPanel x:Name="UnityKeyPanel" Visibility="Collapsed" Margin="0,12,0,0">
                 <TextBlock Text="UnityCN 사용자 키" Margin="0,0,0,6"/>
-                <PasswordBox x:Name="UnityKeyBox" PasswordChanged="UnityKeyChanged" ToolTip="32, 48 또는 64자리 16진수 · 시작 화면에는 키를 저장하지 않습니다."/>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <PasswordBox x:Name="UnityKeyBox" PasswordChanged="UnityKeyChanged" ToolTip="32, 48 또는 64자리 16진수 · 시작 화면에는 키를 저장하지 않습니다."/>
+                  <Button x:Name="UnityKeyRecoverButton" Grid.Column="1" Content="키 복구…" Margin="8,0,0,0" Click="RecoverUnityKey" ToolTip="번들 파일과 global-metadata.dat에서 UnityCN 키를 찾아 이 입력란에 채웁니다."/>
+                </Grid>
               </StackPanel>
               <Border Background="{StaticResource Surface}" Padding="12,9" Margin="0,14,0,0">
                 <TextBlock x:Name="UnitySelectionText" TextWrapping="Wrap"/>

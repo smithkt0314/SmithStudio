@@ -1,0 +1,57 @@
+<Window x:Class="AnimeStudio.Hub.UnityCNRecoveryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="UnityCN 키 복구" Width="720" Height="520" MinWidth="620" MinHeight="460"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource Background}" Foreground="{StaticResource Text}">
+  <Grid Margin="22" Background="{StaticResource Background}">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <TextBlock Text="UNITYCN 키 복구" FontSize="18" FontWeight="SemiBold"/>
+    <TextBlock Grid.Row="1" Margin="0,6,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+               Text="UnityCN으로 암호화된 UnityFS 번들 파일과 게임의 global-metadata.dat에서 16바이트 키를 찾습니다. 파일은 읽기만 하며 수정하지 않습니다."/>
+    <Grid Grid.Row="2" Margin="0,16,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <TextBlock Text="번들 파일" Margin="0,0,10,0"/>
+      <TextBox x:Name="BundleBox" Grid.Column="1" ToolTip="UnityCN으로 암호화된 UnityFS 번들 파일 (.bundle, .bundlefile, .ab)"/>
+      <Button x:Name="BrowseBundleButton" Grid.Column="2" Content="찾기…" Margin="8,0,0,0" Click="BrowseBundle" ToolTip="번들 파일 선택"/>
+      <TextBlock Grid.Row="1" Text="global-metadata.dat" Margin="0,8,10,0"/>
+      <TextBox x:Name="MetadataBox" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" ToolTip="같은 게임의 IL2CPP global-metadata.dat"/>
+      <Button x:Name="BrowseMetadataButton" Grid.Row="1" Grid.Column="2" Content="찾기…" Margin="8,8,0,0" Click="BrowseMetadata" ToolTip="global-metadata.dat 선택"/>
+    </Grid>
+    <CheckBox x:Name="RawKeysBox" Grid.Row="3" Margin="0,14,0,0" Foreground="{StaticResource Text}"
+              Content="원시 16바이트 키도 검사 (-r, 느림)"
+              ToolTip="기본값은 global-metadata.dat에서 연속된 출력 가능 ASCII 16바이트 조각만 검사합니다. 켜면 파일의 모든 16바이트 창을 검사합니다."/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,14,0,0">
+      <Button x:Name="RecoverButton" Content="복구 시작" Background="#51476E" BorderBrush="#736390" Padding="18,7" Click="StartRecovery" ToolTip="선택한 파일에서 UnityCN 키 찾기"/>
+      <Button x:Name="CancelScanButton" Content="검사 취소" Margin="8,0,0,0" IsEnabled="False" Click="CancelScan"/>
+      <Button x:Name="UseKeyButton" Content="키 사용" Margin="8,0,0,0" IsEnabled="False" Click="UseKey" ToolTip="찾은 키를 시작 화면의 UnityCN 사용자 키 입력란에 채웁니다."/>
+      <Button x:Name="CloseButton" Content="닫기" Margin="8,0,0,0" Click="CloseWindow"/>
+    </StackPanel>
+    <TextBlock x:Name="StatusText" Grid.Row="5" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
+               Text="번들 파일과 global-metadata.dat를 선택하세요."/>
+    <TextBlock Grid.Row="6" Margin="0,10,0,4" Foreground="{StaticResource Muted}" Text="복구 결과"/>
+    <TextBox x:Name="ResultBox" Grid.Row="7" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+             FontFamily="Consolas" FontSize="12" MinHeight="110" Padding="10"/>
+    <ProgressBar x:Name="Progress" Grid.Row="8" Height="4" Margin="0,10,0,0" IsIndeterminate="True"
+                 Foreground="#9F91CC" Background="#22222C" BorderThickness="0" Visibility="Collapsed"/>
+  </Grid>
+</Window>

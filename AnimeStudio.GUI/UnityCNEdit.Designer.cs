@@ -1,4 +1,4 @@
-﻿namespace AnimeStudio.GUI
+namespace AnimeStudio.GUI
 {
     partial class UnityCNEdit
     {
@@ -34,6 +34,7 @@
             cancelBtn = new System.Windows.Forms.Button();
             saveBtn = new System.Windows.Forms.Button();
             resetBtn = new System.Windows.Forms.Button();
+            recoverBtn = new System.Windows.Forms.Button();
             dataGridView1 = new System.Windows.Forms.DataGridView();
             ID = new System.Windows.Forms.DataGridViewTextBoxColumn();
             NAME = new System.Windows.Forms.DataGridViewTextBoxColumn();
@@ -62,13 +63,15 @@
             // tableLayoutPanel2
             // 
             tableLayoutPanel2.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
-            tableLayoutPanel2.ColumnCount = 3;
-            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 33.3333321F));
-            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 33.3333321F));
-            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 33.3333321F));
-            tableLayoutPanel2.Controls.Add(cancelBtn, 0, 0);
-            tableLayoutPanel2.Controls.Add(saveBtn, 2, 0);
-            tableLayoutPanel2.Controls.Add(resetBtn, 1, 0);
+            tableLayoutPanel2.ColumnCount = 4;
+            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 25F));
+            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 25F));
+            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 25F));
+            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 25F));
+            tableLayoutPanel2.Controls.Add(recoverBtn, 0, 0);
+            tableLayoutPanel2.Controls.Add(cancelBtn, 1, 0);
+            tableLayoutPanel2.Controls.Add(saveBtn, 3, 0);
+            tableLayoutPanel2.Controls.Add(resetBtn, 2, 0);
             tableLayoutPanel2.Location = new System.Drawing.Point(3, 449);
             tableLayoutPanel2.Margin = new System.Windows.Forms.Padding(3, 2, 3, 2);
             tableLayoutPanel2.Name = "tableLayoutPanel2";
@@ -80,10 +83,10 @@
             // cancelBtn
             // 
             cancelBtn.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
-            cancelBtn.Location = new System.Drawing.Point(3, 2);
+            cancelBtn.Location = new System.Drawing.Point(254, 2);
             cancelBtn.Margin = new System.Windows.Forms.Padding(3, 2, 3, 2);
             cancelBtn.Name = "cancelBtn";
-            cancelBtn.Size = new System.Drawing.Size(329, 22);
+            cancelBtn.Size = new System.Drawing.Size(245, 22);
             cancelBtn.TabIndex = 1;
             cancelBtn.Text = "Cancel";
             cancelBtn.UseVisualStyleBackColor = false;
@@ -91,10 +94,10 @@
             // saveBtn
             // 
             saveBtn.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
-            saveBtn.Location = new System.Drawing.Point(673, 2);
+            saveBtn.Location = new System.Drawing.Point(757, 2);
             saveBtn.Margin = new System.Windows.Forms.Padding(3, 2, 3, 2);
             saveBtn.Name = "saveBtn";
-            saveBtn.Size = new System.Drawing.Size(331, 22);
+            saveBtn.Size = new System.Drawing.Size(247, 22);
             saveBtn.TabIndex = 0;
             saveBtn.Text = "Save";
             saveBtn.UseVisualStyleBackColor = false;
@@ -103,14 +106,26 @@
             // resetBtn
             // 
             resetBtn.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
-            resetBtn.Location = new System.Drawing.Point(338, 2);
+            resetBtn.Location = new System.Drawing.Point(506, 2);
             resetBtn.Margin = new System.Windows.Forms.Padding(3, 2, 3, 2);
             resetBtn.Name = "resetBtn";
-            resetBtn.Size = new System.Drawing.Size(329, 22);
+            resetBtn.Size = new System.Drawing.Size(245, 22);
             resetBtn.TabIndex = 2;
             resetBtn.Text = "Reset";
             resetBtn.UseVisualStyleBackColor = false;
             resetBtn.Click += resetBtn_Click;
+            // 
+            // recoverBtn
+            // 
+            recoverBtn.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+            recoverBtn.Location = new System.Drawing.Point(3, 2);
+            recoverBtn.Margin = new System.Windows.Forms.Padding(3, 2, 3, 2);
+            recoverBtn.Name = "recoverBtn";
+            recoverBtn.Size = new System.Drawing.Size(245, 22);
+            recoverBtn.TabIndex = 3;
+            recoverBtn.Text = "Recover key…";
+            recoverBtn.UseVisualStyleBackColor = false;
+            recoverBtn.Click += recoverBtn_Click;
             // 
             // dataGridView1
             // 
@@ -169,6 +184,7 @@
         private System.Windows.Forms.Button saveBtn;
         private System.Windows.Forms.Button resetBtn;
         private System.Windows.Forms.Button cancelBtn;
+        private System.Windows.Forms.Button recoverBtn;
         private System.Windows.Forms.DataGridView dataGridView1;
         private System.Windows.Forms.DataGridViewTextBoxColumn ID;
         private System.Windows.Forms.DataGridViewTextBoxColumn NAME;
