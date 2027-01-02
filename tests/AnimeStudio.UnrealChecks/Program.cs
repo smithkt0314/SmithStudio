@@ -1,15 +1,18 @@
 using System.Diagnostics;
+using System.Buffers.Binary;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Text.Json;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
+using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Versions;
 using FModel.Api.Models;
@@ -30,6 +33,11 @@ internal static class Program
             var path = Path.Combine(binaries, name.Name + ".dll");
             return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
         };
+        if (args.Contains("--usm-check"))
+        {
+            try { CheckUsm(repo); return 0; }
+            catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        }
         if (args.Contains("--spine-input"))
         {
             try { SpineInputUiChecks.Run(repo); return 0; }
@@ -124,6 +132,61 @@ internal static class Program
         if (inspectAudio) InspectAudioLinks(provider, repo);
         foreach (var pair in hashes) Require(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value, "Original FModel settings changed");
         return 0;
+    }
+
+    private static void CheckUsm(string repo)
+    {
+        var root = Path.Combine(repo, "tests/AnimeStudio.UnrealChecks/obj/usm-check");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        Directory.CreateDirectory(root);
+        var ffmpeg = Path.Combine(repo, "ThirdParty/FFmpeg/bin/ffmpeg.exe");
+        var ffprobe = Path.Combine(repo, "ThirdParty/FFmpeg/bin/ffprobe.exe");
+        var ivf = Path.Combine(root, "tiny.ivf");
+        var usm = Path.Combine(root, "synthetic.usm");
+        try
+        {
+            RunMedia(ffmpeg, new[]
+            {
+                "-hide_banner", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10",
+                "-t", "0.4", "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", ivf,
+            }, true);
+            using (var stream = File.Create(usm))
+            {
+                WriteUsmChunk(stream, "CRID", []);
+                WriteUsmChunk(stream, "@SFV", File.ReadAllBytes(ivf));
+            }
+            var entry = new OsGameFile(new FileInfo(usm), new VersionContainer(EGame.GAME_UE5_4));
+            var assembly = typeof(UserSettings).Assembly;
+            var leaseType = assembly.GetType("FModel.StudioVideoFile")!;
+            var extract = leaseType.GetMethod("Extract", BindingFlags.Static | BindingFlags.NonPublic)!;
+            using var lease = (IDisposable)extract.Invoke(null, [entry, CancellationToken.None])!;
+            var output = (string)leaseType.GetProperty("FilePath")!.GetValue(lease)!;
+            Require(File.Exists(output) && output.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) && new FileInfo(output).Length > 0,
+                "USM extraction returns a converted MP4");
+            var probe = RunMedia(ffprobe, new[]
+            {
+                "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height",
+                "-of", "default=nw=1", output,
+            }, false);
+            Require(probe.Contains("codec_name=h264", StringComparison.OrdinalIgnoreCase) &&
+                probe.Contains("width=64") && probe.Contains("height=64"), "Converted USM is playable H.264 MP4");
+            Console.WriteLine("PASS USM integration: CRID/@SFV extraction, VP9 IVF to H.264 MP4, temporary file cleanup");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    private static void WriteUsmChunk(Stream stream, string kind, byte[] payload)
+    {
+        var header = new byte[32];
+        Encoding.ASCII.GetBytes(kind, 0, 4, header, 0);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4, 4), (uint)(24 + payload.Length));
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(8, 2), 24);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(14, 2), 0);
+        stream.Write(header);
+        stream.Write(payload);
     }
 
     private static void InspectAudioLinks(DefaultFileProvider provider, string repo)

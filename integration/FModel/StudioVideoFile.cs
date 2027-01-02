@@ -63,6 +63,23 @@ internal sealed class StudioVideoFile : IDisposable
                 token.ThrowIfCancellationRequested();
                 if (destination.Length != entry.Size) throw new InvalidDataException("영상 파일 크기가 일치하지 않습니다.");
             }
+            if (entry.Extension.Equals("usm", StringComparison.OrdinalIgnoreCase))
+            {
+                StudioUsmVideo usm = null;
+                try
+                {
+                    usm = StudioUsmVideo.Prepare(video.FilePath, token);
+                    var output = Create(".mp4");
+                    try { File.Copy(usm.VideoPath, output.FilePath, true); }
+                    catch { output.Dispose(); throw; }
+                    return output;
+                }
+                finally
+                {
+                    usm?.Dispose();
+                    video.Dispose();
+                }
+            }
             return video;
         }
         catch { video.Dispose(); throw; }

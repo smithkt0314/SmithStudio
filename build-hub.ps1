@@ -75,6 +75,8 @@ Replace-Once $parser '        switch (entry.Extension)' @'
 Replace-Once $parser '            case "uasset":' @'
             case "mp4":
             case "MP4":
+            case "usm":
+            case "USM":
             {
                 if (updateUi && bulk == EBulkType.None)
                     TabControl.SelectedTab.OpenVideo(entry, Provider, cancellationToken);
