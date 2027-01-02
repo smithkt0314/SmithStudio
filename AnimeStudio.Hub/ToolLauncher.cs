@@ -1,21 +1,20 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 
 namespace AnimeStudio.Hub;
 
 public static class ToolLauncher
 {
-    public static readonly string[] Profiles = ["GAME_WutheringWaves", "GAME_UE4_26", "GAME_UE4_27",
-        "GAME_UE5_0", "GAME_UE5_1", "GAME_UE5_2", "GAME_UE5_3", "GAME_UE5_4", "GAME_UE5_5", "GAME_UE5_6", "GAME_UE5_7", "GAME_UE5_8"];
-
     public static string ResolveExecutable(string configured, string engine, string baseDirectory)
     {
         if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
         return Path.Combine(baseDirectory, engine, engine == "Unity" ? "AnimeStudio.GUI.exe" : "FModel.exe");
     }
 
-    public static ProcessStartInfo Prepare(HubSettings settings, string baseDirectory, string dataDirectory, string aesKey = "", string unityKey = "")
+    public static ProcessStartInfo Prepare(HubSettings settings, string baseDirectory, string dataDirectory,
+        string aesKey = "", string unityKey = "", IReadOnlyList<UnrealDynamicKey>? dynamicKeys = null)
     {
         var unity = settings.Engine == "Unity";
         if (!unity && settings.Engine != "Unreal") throw new InvalidOperationException("엔진을 선택하세요.");
@@ -52,7 +51,8 @@ public static class ToolLauncher
         using var marker = JsonDocument.Parse(File.ReadAllText(markerPath));
         if (!marker.RootElement.TryGetProperty("Protocol", out var protocol) || protocol.GetInt32() != 1)
             throw new InvalidOperationException("지원하지 않는 FModel 연결 버전입니다. 통합판을 다시 빌드하세요.");
-        if (!Profiles.Contains(settings.UnrealProfile, StringComparer.Ordinal)) throw new InvalidOperationException("지원하는 게임 프로필을 선택하세요.");
+        if (!UnrealProfileCatalog.Read(executable).Any(profile => profile.Id == settings.UnrealProfile))
+            throw new InvalidOperationException("지원하는 게임 프로필을 선택하세요.");
         var folder = Path.GetFullPath(settings.UnrealFolder.Trim());
         if (!Directory.Exists(folder)) throw new DirectoryNotFoundException("에셋 폴더를 찾을 수 없습니다: " + folder);
         if (!string.IsNullOrWhiteSpace(settings.MappingPath) && !File.Exists(settings.MappingPath))
@@ -61,11 +61,41 @@ public static class ToolLauncher
         if (key.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) key = key[2..];
         if (key.Length != 0 && (key.Length != 64 || key.Any(c => !Uri.IsHexDigit(c))))
             throw new InvalidOperationException("AES 키는 64자리 16진수여야 합니다. 0x 접두사는 생략해도 됩니다.");
+        var dynamicSupported = marker.RootElement.TryGetProperty("DynamicKeys", out var dynamicFlag) &&
+            dynamicFlag.ValueKind == JsonValueKind.True;
+        var keys = new List<UnrealDynamicKey>();
+        foreach (var entry in dynamicKeys ?? Array.Empty<UnrealDynamicKey>())
+        {
+            var guid = entry.Guid?.Trim() ?? "";
+            var dynamicKey = entry.Key?.Trim() ?? "";
+            if (dynamicKey.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) dynamicKey = dynamicKey[2..];
+            if (guid.Length != 32 || !guid.All(Uri.IsHexDigit) ||
+                dynamicKey.Length != 64 || !dynamicKey.All(Uri.IsHexDigit))
+                throw new InvalidOperationException("동적 AES 키 형식이 올바르지 않습니다.");
+            keys.Add(new UnrealDynamicKey(guid.ToUpperInvariant(), "0x" + dynamicKey.ToUpperInvariant(), entry.Name ?? ""));
+        }
+        if (keys.Count > 0 && !dynamicSupported)
+            throw new InvalidOperationException("동적 키 전달을 지원하지 않는 FModel 연결 빌드입니다. build-hub.ps1로 다시 빌드하세요.");
         start.Environment["ANIMESTUDIO_FMODEL_DATA"] = Path.Combine(Path.GetFullPath(dataDirectory), "Unreal");
         start.Environment["ANIMESTUDIO_GAME_DIRECTORY"] = folder;
         start.Environment["ANIMESTUDIO_GAME_PROFILE"] = settings.UnrealProfile;
         start.Environment["ANIMESTUDIO_MAPPING"] = string.IsNullOrWhiteSpace(settings.MappingPath) ? "" : Path.GetFullPath(settings.MappingPath);
         start.Environment["ANIMESTUDIO_AES"] = key.Length == 0 ? "" : "0x" + key;
+        if (keys.Count == 0)
+        {
+            start.Environment["ANIMESTUDIO_DYNAMIC_AES_FILE"] = "";
+            return start;
+        }
+        var directory = Path.Combine(Path.GetTempPath(), "SmithStudio");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, $"aes-{Guid.NewGuid():N}.json");
+        var payload = new
+        {
+            mainKey = key.Length == 0 ? "" : "0x" + key,
+            dynamicKeys = keys.Select(entry => new { guid = entry.Guid, key = entry.Key, name = entry.Name }).ToArray(),
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(payload), new UTF8Encoding(false));
+        start.Environment["ANIMESTUDIO_DYNAMIC_AES_FILE"] = path;
         return start;
     }
 }

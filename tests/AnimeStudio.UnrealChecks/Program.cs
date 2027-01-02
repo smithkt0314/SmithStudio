@@ -12,8 +12,8 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Versions;
+using FModel.Api.Models;
 using FModel.Settings;
-using FModel.ViewModels.ApiEndpoints.Models;
 using Newtonsoft.Json;
 
 internal static class Program
@@ -56,6 +56,15 @@ internal static class Program
         var isolatedPath = (string)type.GetMethod("SettingsPath", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, ["original.json"])!;
         Require(isolatedPath == Path.Combine(data, "AppSettings.json"), "Isolated settings path");
         UserSettings.Default = new UserSettings();
+        var dynamicGuid = "0123456789ABCDEF0123456789ABCDEF";
+        var dynamicKey = "0x" + new string('E', 64);
+        var dynamicFile = Path.Combine(data, "dynamic-keys-test.json");
+        Directory.CreateDirectory(data);
+        File.WriteAllText(dynamicFile, JsonConvert.SerializeObject(new
+        {
+            dynamicKeys = new[] { new { guid = dynamicGuid, key = dynamicKey, name = "test" } },
+        }));
+        Environment.SetEnvironmentVariable("ANIMESTUDIO_DYNAMIC_AES_FILE", dynamicFile);
         // Reproduce the already-saved Hub profile from the older Release settings.
         var releasePath = Path.Combine(legacy, "AppSettings.json");
         var priorKeyCount = 0;
@@ -74,6 +83,9 @@ internal static class Program
         Require(UserSettings.Default.CurrentDir.UeVersion == EGame.GAME_WutheringWaves, "Game-specific parsing profile");
         Require(UserSettings.Default.OutputDirectory.StartsWith(data, StringComparison.OrdinalIgnoreCase), "Separate export/cache root");
         Require(Environment.GetEnvironmentVariable("ANIMESTUDIO_AES") == null, "Transient key cleared");
+        Require(!File.Exists(dynamicFile), "Transient dynamic key file removed");
+        Require(UserSettings.Default.CurrentDir.AesKeys.DynamicKeys?.Any(key => key.Guid == dynamicGuid && key.Key == dynamicKey) == true,
+            "Transient dynamic keys applied");
         Console.WriteLine($"Profile sync: saved={priorKeyCount}, merged={UserSettings.Default.CurrentDir.AesKeys.DynamicKeys?.Count ?? 0} dynamic keys");
         Console.WriteLine("PASS FModel bootstrap: isolated settings, game profile, no original settings overwrite");
 
@@ -503,8 +515,8 @@ internal static class Program
     {
         var first = new DynamicKey { Guid = new string('a', 32), Key = "0x" + new string('1', 64), Name = "existing" };
         var added = new DynamicKey { Guid = new string('b', 32), Key = "0x" + new string('2', 64), Name = "new" };
-        var target = new DirectorySettings { AesKeys = new AesResponse { DynamicKeys = [first] } };
-        var source = new DirectorySettings { AesKeys = new AesResponse { DynamicKeys = [
+        var target = new GameSettings { AesKeys = new AesResponse { DynamicKeys = [first] } };
+        var source = new GameSettings { AesKeys = new AesResponse { DynamicKeys = [
             new DynamicKey { Guid = first.Guid.ToUpperInvariant(), Key = "0x" + new string('3', 64) }, added] } };
         bootstrap.GetMethod("MergeMissingKeys", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [target, source]);
         Require(target.AesKeys.DynamicKeys.Count == 2, "Missing key merged without duplicate GUIDs");

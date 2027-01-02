@@ -23,11 +23,57 @@ internal static class Program
             var package = CheckLaunchContract(root);
             var app = new App();
             app.InitializeComponent();
+            if (args is ["--unreal-aes-dialog", _])
+            {
+                UnrealAesChecks.RenderDialog(args[1]);
+                return 0;
+            }
+            if (args is ["--unreal-aes-scan", _])
+            {
+                UnrealAesChecks.RunLocalScan(args[1]);
+                return 0;
+            }
+            if (args is ["--unreal-aes-live", _, _, _])
+            {
+                UnrealAesChecks.RunLive(args[1], args[2], args[3] == "scan");
+                return 0;
+            }
+            if (args is ["--unreal-aes-check"])
+            {
+                UnrealAesChecks.Run(root);
+                return 0;
+            }
+            if (args is ["--unreal-profile-check"])
+            {
+                var path = Path.Combine(root, "unreal-profile-settings.json");
+                new HubSettings
+                {
+                    Engine = "Unreal",
+                    UnityExecutable = Path.Combine(package, "Unity", "AnimeStudio.GUI.exe"),
+                    UnrealExecutable = Path.Combine(package, "Unreal", "FModel.exe"),
+                    UnrealProfile = "GAME_Borderlands4"
+                }.Save(path);
+                var hub = new HubWindow(path);
+                var list = (ComboBox)hub.FindName("ProfileBox");
+                Require((string)list.SelectedValue == "GAME_Borderlands4", "Hub restores the named Unreal profile");
+                Require(list.Items.OfType<UnrealProfile>().Any(profile => profile.Id == "GAME_MongilStarDive") &&
+                    list.Items.OfType<UnrealProfile>().Any(profile => profile.Id == "GAME_NevernessToEverness"),
+                    "Hub displays named game profiles from the selected executable's CUE4Parse DLL");
+                ((RadioButton)hub.FindName("UnityChoice")).IsChecked = true;
+                ((RadioButton)hub.FindName("UnrealChoice")).IsChecked = true;
+                Require((string)list.SelectedValue == "GAME_Borderlands4" &&
+                    ((Button)hub.FindName("LaunchButton")).IsEnabled, "Unreal choice survives engine switches");
+                Require(hub.FindName("UnrealKeyFindButton") is Button { IsEnabled: true },
+                    "Unreal AES key finder button is available");
+                Console.WriteLine($"PASS Unreal profile menu: {list.Items.Count} profiles, saved selection restored");
+                return 0;
+            }
             if (args is ["--cache-check"])
             {
                 CheckCacheWindow(root);
                 return 0;
             }
+            UnrealAesChecks.Run(root);
             var uiPath = Path.Combine(root, "ui-settings.json");
             new HubSettings { UnityExecutable = Path.Combine(package, "Unity", "AnimeStudio.GUI.exe"), UnityProfileType = "ZZZ", UnityProfileName = "Live" }.Save(uiPath);
             var originalSettings = File.ReadAllText(uiPath);
@@ -274,6 +320,7 @@ internal static class Program
         File.WriteAllText(Path.Combine(package, "Unity", "AnimeStudio.GUI.exe"), "test executable");
         File.Copy(Path.GetFullPath("dist/StudioHub/Unity/game-profiles.json"), Path.Combine(package, "Unity", "game-profiles.json"), true);
         File.WriteAllText(Path.Combine(package, "Unreal", "FModel.exe"), "test executable");
+        File.Copy(Path.GetFullPath("dist/StudioHub/Unreal/CUE4Parse.dll"), Path.Combine(package, "Unreal", "CUE4Parse.dll"), true);
         File.WriteAllText(Path.Combine(package, "Unreal", "studio-bridge.json"), "{\"Protocol\":1}");
         var assets = Path.Combine(root, "game folder 한글");
         Directory.CreateDirectory(assets);
@@ -302,6 +349,13 @@ internal static class Program
         start = ToolLauncher.Prepare(settings, package, data, key);
         Require(start.Environment["ANIMESTUDIO_GAME_DIRECTORY"] == assets, "Folder with spaces and Unicode preserved");
         Require(start.Environment["ANIMESTUDIO_GAME_PROFILE"] == "GAME_WutheringWaves", "Game profile delivered");
+        var profiles = UnrealProfileCatalog.Read(start.FileName);
+        Require(profiles.Any(profile => profile.Id == "GAME_Borderlands4" && profile.Label == "GAME_Borderlands4 (GAME_UE5_5)"),
+            "Catalog includes named profiles and their engine versions from the bundled FModel");
+        settings.UnrealProfile = "GAME_Borderlands4";
+        Require(ToolLauncher.Prepare(settings, package, data).Environment["ANIMESTUDIO_GAME_PROFILE"] == "GAME_Borderlands4",
+            "A named Unreal profile is forwarded by identity");
+        settings.UnrealProfile = "GAME_WutheringWaves";
         Require(start.Environment["ANIMESTUDIO_MAPPING"] == mapping, "Mappings delivered");
         Require(start.Environment["ANIMESTUDIO_AES"] == "0x" + key && start.Arguments.Length == 0, "Key delivered without command-line exposure");
         Require(!Directory.Exists(data), "Preparing a launch does not create FModel state or scan assets");
@@ -312,6 +366,21 @@ internal static class Program
         settings.UnrealProfile = "invalid";
         ExpectFailure(() => ToolLauncher.Prepare(settings, package, data));
         settings.UnrealProfile = "GAME_WutheringWaves";
+        var dynamicKeys = new[]
+        {
+            new UnrealDynamicKey("0123456789ABCDEF0123456789ABCDEF", "0x" + new string('C', 64), "test"),
+        };
+        var marker = Path.Combine(package, "Unreal", "studio-bridge.json");
+        ExpectFailure(() => ToolLauncher.Prepare(settings, package, data, key, "", dynamicKeys));
+        File.WriteAllText(marker, "{\"Protocol\":1,\"DynamicKeys\":true}");
+        start = ToolLauncher.Prepare(settings, package, data, key, "", dynamicKeys);
+        var dynamicPath = start.Environment["ANIMESTUDIO_DYNAMIC_AES_FILE"];
+        var dynamicText = dynamicPath is { Length: > 0 } && File.Exists(dynamicPath) ? File.ReadAllText(dynamicPath) : "";
+        Require(dynamicText.Contains(dynamicKeys[0].Guid) && dynamicText.Contains(dynamicKeys[0].Key),
+            "Dynamic keys delivered via transient file");
+        Require(!start.Arguments.Contains(dynamicKeys[0].Guid, StringComparison.OrdinalIgnoreCase),
+            "Dynamic keys stay out of command line");
+        if (dynamicPath is { Length: > 0 }) File.Delete(dynamicPath);
         File.Delete(Path.Combine(package, "Unreal", "studio-bridge.json"));
         ExpectFailure(() => ToolLauncher.Prepare(settings, package, data));
         var statePath = Path.Combine(root, "hub-settings.json");

@@ -74,10 +74,13 @@
               <Button Grid.Column="1" Content="찾기…" Margin="8,0,0,0" Click="BrowseFolder"/>
             </Grid>
             <TextBlock Text="게임 프로필" Margin="0,12,0,6"/>
-            <ComboBox x:Name="ProfileBox" Height="30"/>
-            <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <ComboBox x:Name="ProfileBox" Height="30" DisplayMemberPath="Label" SelectedValuePath="Id"
+                      TextSearch.TextPath="SearchName" SelectionChanged="UnrealProfileChanged"/>
+            <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock Text="AES 키" Margin="0,0,12,0"/>
-              <PasswordBox x:Name="KeyBox" Grid.Column="1" ToolTip="선택 사항 · 비우면 FModel에 저장된 키를 사용합니다."/>
+              <PasswordBox x:Name="KeyBox" Grid.Column="1" ToolTip="직접 입력하거나 '찾기…'로 채웁니다. 비우면 FModel에 저장된 키를 사용합니다."/>
+              <Button x:Name="UnrealKeyFindButton" Grid.Column="2" Content="찾기…" Margin="8,0,0,0" Click="FindUnrealKey"
+                      ToolTip="게임 파일, FModel 저장 키 또는 공개 키 목록에서 AES 키를 찾아 채웁니다."/>
             </Grid>
             <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBox x:Name="MappingBox" ToolTip="선택 사항 · .usmap 또는 .jmap 매핑 파일"/>

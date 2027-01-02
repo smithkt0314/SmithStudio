@@ -37,6 +37,7 @@ internal static class StudioBootstrap
         var key = Environment.GetEnvironmentVariable("ANIMESTUDIO_AES");
         if (!string.IsNullOrWhiteSpace(key)) profile.AesKeys.MainKey = key;
         Environment.SetEnvironmentVariable("ANIMESTUDIO_AES", null);
+        ApplyDynamicKeys(profile);
         var mapping = Environment.GetEnvironmentVariable("ANIMESTUDIO_MAPPING");
         if (!string.IsNullOrWhiteSpace(mapping))
         {
@@ -48,7 +49,8 @@ internal static class StudioBootstrap
         settings.GameDirectory = folder;
         settings.CurrentDir = profile;
         var root = Environment.GetEnvironmentVariable("ANIMESTUDIO_FMODEL_DATA");
-        if (!string.IsNullOrWhiteSpace(root)) settings.OutputDirectory = Directory.CreateDirectory(Path.Combine(root, "Output")).FullName;
+        if (!string.IsNullOrWhiteSpace(root) && !Directory.Exists(settings.OutputDirectory))
+            settings.OutputDirectory = Directory.CreateDirectory(Path.Combine(root, "Output")).FullName;
         settings.ShowChangelog = false;
         settings.AesReload = EAesReload.Never;
         settings.DiscordRpc = EDiscordRpc.Never;
@@ -99,6 +101,66 @@ internal static class StudioBootstrap
             if (!key.IsValid || !known.Add(key.Guid)) continue;
             target.AesKeys.DynamicKeys.Add(new DynamicKey { Guid = key.Guid, Key = key.Key, Name = key.Name });
         }
+    }
+
+    private static void ApplyDynamicKeys(GameSettings profile)
+    {
+        var path = Environment.GetEnvironmentVariable("ANIMESTUDIO_DYNAMIC_AES_FILE");
+        if (string.IsNullOrWhiteSpace(path)) return;
+        Environment.SetEnvironmentVariable("ANIMESTUDIO_DYNAMIC_AES_FILE", null);
+        try
+        {
+            if (!File.Exists(path)) return;
+            var payload = JsonConvert.DeserializeObject<DynamicAesPayload>(File.ReadAllText(path));
+            if (payload?.DynamicKeys is not { Count: > 0 }) return;
+            profile.AesKeys ??= new AesResponse();
+            profile.AesKeys.DynamicKeys ??= new List<DynamicKey>();
+            foreach (var entry in payload.DynamicKeys)
+            {
+                if (entry == null) continue;
+                var guid = entry.Guid?.Trim().ToUpperInvariant() ?? "";
+                var key = NormalizeHexKey(entry.Key);
+                if (guid.Length != 32 || !guid.All(Uri.IsHexDigit) || key == null) continue;
+                var existing = profile.AesKeys.DynamicKeys.FirstOrDefault(item =>
+                    string.Equals(item.Guid, guid, StringComparison.OrdinalIgnoreCase));
+                if (existing != null)
+                {
+                    existing.Key = key;
+                    if (!string.IsNullOrEmpty(entry.Name)) existing.Name = entry.Name;
+                }
+                else
+                {
+                    profile.AesKeys.DynamicKeys.Add(new DynamicKey { Guid = guid, Key = key, Name = entry.Name ?? "" });
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        finally
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static string? NormalizeHexKey(string? value)
+    {
+        if (value == null) return null;
+        var text = value.Trim();
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) text = text[2..];
+        return text.Length == 64 && text.All(Uri.IsHexDigit) ? "0x" + text.ToUpperInvariant() : null;
+    }
+
+    private sealed class DynamicAesPayload
+    {
+        public string? MainKey { get; set; }
+        public List<DynamicAesEntry>? DynamicKeys { get; set; }
+    }
+
+    private sealed class DynamicAesEntry
+    {
+        public string? Guid { get; set; }
+        public string? Key { get; set; }
+        public string? Name { get; set; }
     }
 
     internal static void ShowPackages()

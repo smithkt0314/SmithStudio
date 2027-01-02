@@ -102,6 +102,11 @@ public partial class HubWindow
             : variant == null ? "작업 창에 저장된 기존 Unity 프로필을 그대로 사용합니다."
             : profile.Variants.Length > 1 ? $"선택: {profile.Name} · {variant.DisplayName}" : $"선택: {profile.Name}";
         var key = UnityKeyBox.Password.Trim();
-        LaunchButton.IsEnabled = settings.Engine != "Unity" || profile != null && (!custom || key.Length is 32 or 48 or 64 && key.All(Uri.IsHexDigit));
+        LaunchButton.IsEnabled = settings.Engine switch
+        {
+            "Unity" => profile != null && (!custom || key.Length is 32 or 48 or 64 && key.All(Uri.IsHexDigit)),
+            "Unreal" => ProfileBox.SelectedItem != null,
+            _ => true
+        };
     }
 }

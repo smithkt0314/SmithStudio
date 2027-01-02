@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 
 namespace AnimeStudio.Hub;
@@ -30,11 +31,9 @@ public partial class HubWindow : Window
             var dark = 1;
             DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
         };
-        ProfileBox.ItemsSource = ToolLauncher.Profiles;
         FolderBox.Text = settings.UnrealFolder;
         YunaFolderBox.Text = settings.YunaFolder;
         MappingBox.Text = settings.MappingPath;
-        ProfileBox.SelectedItem = ToolLauncher.Profiles.Contains(settings.UnrealProfile) ? settings.UnrealProfile : ToolLauncher.Profiles[0];
         InitializeUnityProfiles();
         ready = true;
         if (settings.Engine == "Yuna") YunaChoice.IsChecked = true;
@@ -57,7 +56,8 @@ public partial class HubWindow : Window
         settings.UnrealFolder = FolderBox.Text.Trim();
         settings.YunaFolder = YunaFolderBox.Text.Trim();
         settings.MappingPath = MappingBox.Text.Trim();
-        settings.UnrealProfile = ProfileBox.SelectedItem as string ?? ToolLauncher.Profiles[0];
+        if (ProfileBox.SelectedValue is string unrealProfile)
+            settings.UnrealProfile = unrealProfile;
         if (UnityGameBox.SelectedItem is UnityProfileOption)
         {
             var variant = UnityVariantBox.SelectedItem as UnityProfileVariant;
@@ -84,6 +84,7 @@ public partial class HubWindow : Window
         ExecutableBox.Text = yuna ? "SmithStudio 내장 Yuna 로더" : ToolLauncher.ResolveExecutable(unity ? settings.UnityExecutable : settings.UnrealExecutable,
             settings.Engine, AppContext.BaseDirectory);
         UpdateUnitySelection();
+        if (settings.Engine == "Unreal") RefreshUnrealProfiles();
     }
 
     private void BrowseExecutable(object sender, RoutedEventArgs e)
@@ -95,6 +96,32 @@ public partial class HubWindow : Window
         else settings.UnrealExecutable = dialog.FileName;
         ExecutableBox.Text = dialog.FileName;
         if (settings.Engine == "Unity") InitializeUnityProfiles();
+        else RefreshUnrealProfiles();
+    }
+
+    private void RefreshUnrealProfiles()
+    {
+        var selected = ProfileBox.SelectedValue as string ?? settings.UnrealProfile;
+        try
+        {
+            ProfileBox.ItemsSource = UnrealProfileCatalog.Read(ExecutableBox.Text);
+            ProfileBox.SelectedValue = selected;
+            StatusText.Text = ProfileBox.SelectedItem == null
+                ? "선택한 FModel에서 사용할 게임 프로필을 골라주세요."
+                : "게임 프로필을 선택한 뒤 Unreal 작업 창을 여세요.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException or InvalidDataException)
+        {
+            ProfileBox.ItemsSource = null;
+            StatusText.Text = "FModel의 게임 프로필을 읽지 못했습니다. CUE4Parse.dll이 있는 통합 실행본을 선택하세요.";
+        }
+        LaunchButton.IsEnabled = ProfileBox.SelectedItem != null;
+    }
+
+    private void UnrealProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ready && settings.Engine == "Unreal")
+            LaunchButton.IsEnabled = ProfileBox.SelectedItem != null;
     }
 
     private void BrowseFolder(object sender, RoutedEventArgs e)
@@ -120,6 +147,7 @@ public partial class HubWindow : Window
 
     private void Launch(object sender, RoutedEventArgs e)
     {
+        string? pendingDynamicFile = null;
         try
         {
             if (settings.Engine == "Yuna")
@@ -137,16 +165,27 @@ public partial class HubWindow : Window
                 sessions.Remove(settings.Engine);
             }
             CaptureSettings();
-            var start = ToolLauncher.Prepare(settings, AppContext.BaseDirectory, HubSettings.DataDirectory, KeyBox.Password, UnityKeyBox.Password);
+            var dynamicKeys = settings.Engine == "Unreal" ? CurrentUnrealDynamicKeys() : null;
+            var start = ToolLauncher.Prepare(settings, AppContext.BaseDirectory, HubSettings.DataDirectory,
+                KeyBox.Password, UnityKeyBox.Password, dynamicKeys);
+            pendingDynamicFile = start.Environment.TryGetValue("ANIMESTUDIO_DYNAMIC_AES_FILE", out var dynamicPath) &&
+                !string.IsNullOrWhiteSpace(dynamicPath) ? dynamicPath : null;
             settings.Save(settingsPath);
             sessions[settings.Engine] = Process.Start(start) ?? throw new IOException("작업 프로그램을 실행하지 못했습니다.");
+            pendingDynamicFile = null;
             KeyBox.Clear();
             UnityKeyBox.Clear();
+            ClearUnrealAesResult();
             StatusText.Text = settings.Engine == "Unity" ? "Unity 작업 창을 열었습니다. 선택한 프로필로 에셋 폴더를 불러오세요."
                 : "Unreal 작업 창을 열었습니다. 키가 필요한 패키지는 FModel의 AES 설정을 확인하세요.";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or ArgumentException or BadImageFormatException or InvalidDataException)
         {
+            if (pendingDynamicFile is { Length: > 0 })
+            {
+                try { File.Delete(pendingDynamicFile); }
+                catch (Exception deleteError) when (deleteError is IOException or UnauthorizedAccessException) { }
+            }
             StatusText.Text = ex.Message;
             MessageBox.Show(this, ex.Message, "작업 창 열기", MessageBoxButton.OK, MessageBoxImage.Warning);
         }

@@ -120,7 +120,7 @@ try {
     foreach ($name in 'LICENSE.txt', 'COPYING.GPLv3', 'UPSTREAM.txt') {
         Copy-Item -LiteralPath (Join-Path $repo ('AnimeStudio.Libraries\media\' + $name)) -Destination $ffmpegOut -Force
     }
-    @{ Protocol = 1; Source = [IO.Path]::GetFullPath($FModelSource); Game = 'GAME_WutheringWaves' } |
+    @{ Protocol = 1; DynamicKeys = $true; Source = [IO.Path]::GetFullPath($FModelSource); Game = 'GAME_WutheringWaves' } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'Unreal\studio-bridge.json') -Encoding utf8
     $licenses = Join-Path $output 'Unreal\Licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
